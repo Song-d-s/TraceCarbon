@@ -1,0 +1,54 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {"key": "service.name", "value": {"stringValue": "storefront"}},
+          {"key": "service.namespace", "value": {"stringValue": "example"}},
+          {"key": "host.name", "value": {"stringValue": "demo-host"}},
+          {"key": "container.id", "value": {"stringValue": "containerd://ctr-storefront-01"}},
+          {"key": "container.name", "value": {"stringValue": "storefront"}},
+          {"key": "k8s.pod.name", "value": {"stringValue": "storefront-demo-0"}},
+          {"key": "demo.data", "value": {"stringValue": "synthetic"}},
+          {"key": "example.api_key", "value": {"stringValue": "this-value-is-dropped-by-the-redaction-policy"}}
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {"name": "example.instrumentation", "version": "0.1.0"},
+          "spans": [
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "eee19b7ec3c1b174",
+              "parentSpanId": "",
+              "name": "GET /cart",
+              "kind": 2,
+              "startTimeUnixNano": "1772366400000000000",
+              "endTimeUnixNano": "1772366404000000000",
+              "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "GET"}},
+                {"key": "http.route", "value": {"stringValue": "/cart"}},
+                {"key": "http.response.status_code", "value": {"intValue": "200"}}
+              ],
+              "status": {"code": 1}
+            },
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "eee19b7ec3c1b175",
+              "parentSpanId": "eee19b7ec3c1b174",
+              "name": "SELECT cart_items",
+              "kind": 3,
+              "startTimeUnixNano": "1772366401000000000",
+              "endTimeUnixNano": "1772366402500000000",
+              "attributes": [
+                {"key": "db.system", "value": {"stringValue": "postgresql"}},
+                {"key": "db.operation.name", "value": {"stringValue": "SELECT"}}
+              ],
+              "status": {"code": 1}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

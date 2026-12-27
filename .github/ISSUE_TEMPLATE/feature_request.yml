@@ -1,0 +1,58 @@
+name: Feature request
+description: Propose a new capability, source adapter or policy
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        TraceCarbon values honesty over feature count: every value shown must keep its
+        source, unit, time window, method, quality and limitations visible.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the decision you need to make, not only the feature you imagine.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Measurement adapter (new or improved source)
+        - Correlation or allocation policy
+        - SCI calculation / reporting
+        - API
+        - Web UI
+        - CLI
+        - Demo service / OpenTelemetry integration
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and sources
+      description: |
+        For new sources: link the upstream docs/repository, version checked, licence, what it
+        measures directly and what it estimates, and its limitations.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: This proposal does not require inventing or estimating values that would be presented as measurements.
+          required: true
+        - label: I have noted any licence implications for code reuse.
+          required: true

@@ -1,0 +1,8 @@
+# HELP kepler_container_cpu_joules_total Energy consumed by containers in joules (example snapshot)
+# TYPE kepler_container_cpu_joules_total counter
+kepler_container_cpu_joules_total{container_id="ctr-storefront-01",container_name="storefront",node_name="demo-host",pod_id="pod-storefront-0",runtime="containerd",zone="package"} 1000 1772366400000
+kepler_container_cpu_joules_total{container_id="ctr-storefront-01",container_name="storefront",node_name="demo-host",pod_id="pod-storefront-0",runtime="containerd",zone="package"} 1030 1772366404000
+kepler_container_cpu_joules_total{container_id="ctr-storefront-01",container_name="storefront",node_name="demo-host",pod_id="pod-storefront-0",runtime="containerd",zone="package"} 1100 1772366410000
+kepler_container_cpu_joules_total{container_id="ctr-storefront-01",container_name="storefront",node_name="demo-host",pod_id="pod-storefront-0",runtime="containerd",zone="core"} 300 1772366400000
+kepler_container_cpu_joules_total{container_id="ctr-storefront-01",container_name="storefront",node_name="demo-host",pod_id="pod-storefront-0",runtime="containerd",zone="core"} 330 1772366404000
+kepler_container_cpu_joules_total{container_id="ctr-storefront-01",container_name="storefront",node_name="demo-host",pod_id="pod-storefront-0",runtime="containerd",zone="core"} 380 1772366410000

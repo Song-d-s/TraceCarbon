@@ -1,0 +1,502 @@
+"""FastAPI application for TraceCarbon.
+
+Routes are versioned under ``/api/v1`` except the OTLP receiver ``/v1/traces`` which follows
+the OpenTelemetry protocol path convention.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+from pydantic import BaseModel, field_validator
+
+from .. import SCHEMA_VERSION, __version__
+from ..adapters import AdapterError
+from ..otlp import OtlpParseError, RedactionPolicy, parse_otlp_request
+from ..schemas import (
+    MeasurementObservation,
+    SCICalculationRequest,
+    ensure_utc,
+)
+from ..sci import report_to_markdown
+from ..service import (
+    adapters_payload,
+    allocation_summary,
+    correlation_summary,
+    create_sci_report,
+    import_text,
+    list_services,
+    list_traces,
+    make_identity_options,
+    overview,
+    run_allocation,
+    storage_status,
+    trace_detail,
+)
+from ..storage import Database
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+# Imported snapshots are text (CSV/JSON/Prometheus). 25 MB holds very large Prometheus
+# snapshots without allowing unbounded memory use.
+MAX_IMPORT_BYTES = _int_env("TRACECARBON_MAX_IMPORT_BYTES", 25 * 1024 * 1024)
+
+API_DESCRIPTION = f"""
+TraceCarbon API (schema {SCHEMA_VERSION}).
+
+Five categories of data are kept distinct throughout:
+
+* **observations** - raw measurements or estimates as reported by a source (with evidence class)
+* **spans** - OpenTelemetry traces received over OTLP/HTTP
+* **allocations** - shares of observation energy attributed by a documented policy
+* **SCI reports** - derived calculations over explicitly declared inputs
+* **correlation** - derived on demand, never stored as evidence
+
+Synthetic demo data is always labelled ``evidence_class = "synthetic"``.
+""".strip()
+
+
+# ---------------------------------------------------------------------------
+# request / response models used by the API
+# ---------------------------------------------------------------------------
+
+
+class AllocationRunRequest(BaseModel):
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    policy: str = "concurrent-equal-share/v1"
+
+    @field_validator("window_start", "window_end")
+    @classmethod
+    def _utc(cls, v: datetime | None) -> datetime | None:
+        return ensure_utc(v) if v is not None else None
+
+
+class Message(BaseModel):
+    detail: str
+
+
+# ---------------------------------------------------------------------------
+# dependencies
+# ---------------------------------------------------------------------------
+
+
+def _db_path(request: Request) -> str:
+    return request.app.state.db_path
+
+
+def get_db(request: Request) -> Iterator[Database]:
+    db = Database(_db_path(request))
+    try:
+        db.migrate()
+        yield db
+    finally:
+        db.close()
+
+
+DbDep = Annotated[Database, Depends(get_db)]
+
+
+def _parse_dt(value: str | None, name: str) -> datetime | None:
+    if value is None or value == "":
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{name} must be an ISO-8601 datetime") from exc
+    return ensure_utc(dt)
+
+
+def parse_window(
+    start: Annotated[str | None, Query(description="ISO-8601 lower bound (inclusive)")] = None,
+    end: Annotated[str | None, Query(description="ISO-8601 upper bound (inclusive)")] = None,
+) -> tuple[datetime | None, datetime | None]:
+    return _parse_dt(start, "start"), _parse_dt(end, "end")
+
+
+WindowDep = Annotated[tuple[datetime | None, datetime | None], Depends(parse_window)]
+
+
+# ---------------------------------------------------------------------------
+# app factory
+# ---------------------------------------------------------------------------
+
+
+def create_app(
+    db_path: str | None = None,
+    *,
+    web_dir: str | Path | None = None,
+    store_all_attributes: bool | None = None,
+) -> FastAPI:
+    app = FastAPI(
+        title="TraceCarbon API",
+        version=__version__,
+        description=API_DESCRIPTION,
+        license_info={"name": "Apache-2.0"},
+    )
+    app.state.db_path = db_path or os.environ.get("TRACECARBON_DB", "data/tracecarbon.db")
+    if store_all_attributes is None:
+        store_all_attributes = os.environ.get("TRACECARBON_STORE_ALL_ATTRIBUTES", "").lower() in ("1", "true", "yes")
+    app.state.redaction = RedactionPolicy(store_all_attributes=store_all_attributes)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+    # Ensure the schema exists at startup so /health is meaningful immediately.
+    boot = Database(app.state.db_path)
+    boot.migrate()
+    boot.close()
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next: Any) -> Response:
+        response: Response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        if request.url.path.startswith("/api/") or request.url.path.startswith("/v1/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        # Swagger/ReDoc load their assets from a CDN, so they are exempt. The bundled UI and
+        # API responses are strictly same-origin. Inline styles are required by React's
+        # style attributes; scripts are never inline.
+        if not request.url.path.startswith(("/docs", "/redoc", "/openapi.json")):
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            )
+        return response
+
+    # ------------------------------------------------------------------ health / meta
+    @app.get("/api/v1/health", tags=["meta"], summary="Liveness and storage status")
+    def health(db: DbDep) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "version": __version__,
+            "schema_version": SCHEMA_VERSION,
+            "api_version": "v1",
+            "storage": storage_status(db),
+        }
+
+    @app.get("/api/v1/adapters", tags=["meta"], summary="Measurement source integrations and their status")
+    def adapters() -> dict[str, Any]:
+        items = adapters_payload()
+        return {
+            "adapters": items,
+            "available": [a["id"] for a in items if a["status"] == "available"],
+            "planned": [a["id"] for a in items if a["status"] == "planned"],
+        }
+
+    @app.get("/api/v1/overview", tags=["overview"], summary="Aggregated evidence overview")
+    def get_overview(db: DbDep) -> dict[str, Any]:
+        return overview(db)
+
+    # ------------------------------------------------------------------ services / traces
+    @app.get("/api/v1/services", tags=["traces"], summary="Services seen in stored spans")
+    def get_services(db: DbDep, window: WindowDep) -> dict[str, Any]:
+        start, end = window
+        items = list_services(db, start=start, end=end)
+        return {"services": items, "total": len(items)}
+
+    @app.get("/api/v1/traces", tags=["traces"], summary="Trace summaries (paginated)")
+    def get_traces(
+        db: DbDep,
+        window: WindowDep,
+        service: str | None = None,
+        status: Annotated[str | None, Query(pattern="^(ok|error)$")] = None,
+        search: Annotated[str | None, Query(max_length=120)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 25,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, Any]:
+        start, end = window
+        items, total = list_traces(
+            db,
+            service=service or None,
+            status=status,
+            search=search or None,
+            start=start,
+            end=end,
+            limit=limit,
+            offset=offset,
+        )
+        return {"traces": items, "total": total, "limit": limit, "offset": offset}
+
+    @app.get("/api/v1/traces/{trace_id}", tags=["traces"], summary="Trace detail with correlation and allocations")
+    def get_trace(db: DbDep, trace_id: str) -> dict[str, Any]:
+        detail = trace_detail(db, trace_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"trace {trace_id!r} not found")
+        return detail
+
+    # ------------------------------------------------------------------ observations
+    @app.get("/api/v1/measurements", tags=["measurements"], summary="Stored observations (paginated)")
+    def get_measurements(
+        db: DbDep,
+        source: str | None = None,
+        measurement_type: Annotated[str | None, Query(pattern="^(energy|power|carbon_emissions|carbon_intensity)$")] = None,
+        evidence_class: Annotated[str | None, Query(pattern="^(measured|estimated|allocated|synthetic)$")] = None,
+        host: str | None = None,
+        container_id: str | None = None,
+        service: str | None = None,
+        window: WindowDep = (None, None),
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, Any]:
+        start, end = window
+        items, total = db.query_observations(
+            source=source or None,
+            measurement_type=measurement_type,
+            evidence_class=evidence_class,
+            host=host or None,
+            container_id=container_id or None,
+            service=service or None,
+            start=start,
+            end=end,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "measurements": [o.model_dump(mode="json") for o in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/measurements/{observation_id}", tags=["measurements"], summary="One observation")
+    def get_measurement(db: DbDep, observation_id: str) -> dict[str, Any]:
+        obs = db.get_observation(observation_id)
+        if obs is None:
+            raise HTTPException(status_code=404, detail=f"observation {observation_id!r} not found")
+        return _observation_detail(obs)
+
+    # ------------------------------------------------------------------ correlation
+    @app.get("/api/v1/correlation/summary", tags=["correlation"], summary="Derived trace-to-measurement correlation summary")
+    def get_correlation_summary(
+        db: DbDep, window: WindowDep, service: str | None = None
+    ) -> dict[str, Any]:
+        start, end = window
+        return correlation_summary(db, start=start, end=end, service=service or None)
+
+    # ------------------------------------------------------------------ allocations
+    @app.post("/api/v1/allocations/run", tags=["allocations"], summary="Run the allocation policy and store results")
+    def post_allocation_run(db: DbDep, body: AllocationRunRequest | None = None) -> dict[str, Any]:
+        payload = body or AllocationRunRequest()
+        if payload.window_start and payload.window_end and payload.window_end <= payload.window_start:
+            raise HTTPException(status_code=422, detail="window_end must be later than window_start")
+        try:
+            run, records = run_allocation(
+                db,
+                window_start=payload.window_start,
+                window_end=payload.window_end,
+                policy=payload.policy,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "run": run.model_dump(mode="json"),
+            "records_stored": len(records),
+        }
+
+    @app.get("/api/v1/allocations", tags=["allocations"], summary="Stored allocation records (paginated)")
+    def get_allocations(
+        db: DbDep,
+        trace_id: str | None = None,
+        service: str | None = None,
+        span_id: str | None = None,
+        run_id: str | None = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, Any]:
+        items, total = db.query_allocations(
+            trace_id=trace_id or None,
+            service=service or None,
+            span_id=span_id or None,
+            run_id=run_id or None,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "allocations": [a.model_dump(mode="json") for a in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/allocations/runs", tags=["allocations"], summary="Recent allocation runs")
+    def get_allocation_runs(db: DbDep, limit: Annotated[int, Query(ge=1, le=100)] = 20) -> dict[str, Any]:
+        runs = db.allocation_runs(limit=limit)
+        return {"runs": [r.model_dump(mode="json") for r in runs], "total": len(runs)}
+
+    @app.get("/api/v1/allocations/summary", tags=["allocations"], summary="Allocated energy totals for a scope")
+    def get_allocation_summary(
+        db: DbDep, trace_id: str | None = None, service: str | None = None, span_id: str | None = None
+    ) -> dict[str, Any]:
+        return allocation_summary(db, trace_id=trace_id or None, service=service or None, span_id=span_id or None)
+
+    # ------------------------------------------------------------------ scientific reports
+    @app.post("/api/v1/sci/calculate", tags=["sci"], summary="Calculate and store an SCI report", status_code=201)
+    def post_sci_calculate(db: DbDep, request: SCICalculationRequest) -> dict[str, Any]:
+        report = create_sci_report(db, request)
+        return report.model_dump(mode="json")
+
+    @app.get("/api/v1/sci/reports", tags=["sci"], summary="Stored SCI reports (paginated)")
+    def get_sci_reports(
+        db: DbDep,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, Any]:
+        items, total = db.query_sci_reports(limit=limit, offset=offset)
+        return {
+            "reports": [r.model_dump(mode="json") for r in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/sci/reports/{report_id}", tags=["sci"], summary="One SCI report")
+    def get_sci_report(db: DbDep, report_id: str) -> dict[str, Any]:
+        report = db.get_sci_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail=f"SCI report {report_id!r} not found")
+        return report.model_dump(mode="json")
+
+    @app.get("/api/v1/sci/reports/{report_id}/export", tags=["sci"], summary="Export an SCI report")
+    def export_sci_report(
+        db: DbDep, report_id: str, format: Annotated[str, Query(pattern="^(markdown|json)$")] = "markdown"
+    ) -> Response:
+        report = db.get_sci_report(report_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail=f"SCI report {report_id!r} not found")
+        if format == "json":
+            return JSONResponse(
+                content=report.model_dump(mode="json"),
+                headers={"Content-Disposition": f'attachment; filename="{report.report_id}.json"'},
+            )
+        return PlainTextResponse(
+            content=report_to_markdown(report),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{report.report_id}.md"'},
+        )
+
+    # ------------------------------------------------------------------ import
+    @app.post("/api/v1/import", tags=["measurements"], summary="Import a measurement source snapshot")
+    async def post_import(
+        db: DbDep,
+        adapter: Annotated[str, Form(description="Adapter id, see /api/v1/adapters")],
+        file: Annotated[UploadFile, File(description="Snapshot file content")],
+        host: Annotated[str | None, Form()] = None,
+        host_id: Annotated[str | None, Form()] = None,
+        container_id: Annotated[str | None, Form()] = None,
+        container_name: Annotated[str | None, Form()] = None,
+        pod: Annotated[str | None, Form()] = None,
+        namespace: Annotated[str | None, Form()] = None,
+        service: Annotated[str | None, Form()] = None,
+        process_pid: Annotated[int | None, Form()] = None,
+        metric: Annotated[str | None, Form()] = None,
+        zone: Annotated[str | None, Form()] = None,
+        source_version: Annotated[str | None, Form()] = None,
+    ) -> dict[str, Any]:
+        raw = await file.read(MAX_IMPORT_BYTES + 1)
+        if len(raw) > MAX_IMPORT_BYTES:
+            raise HTTPException(status_code=413, detail=f"file exceeds {MAX_IMPORT_BYTES} bytes")
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=422, detail="file must be UTF-8 text") from exc
+        options = make_identity_options(
+            {
+                "host_name": host,
+                "host_id": host_id,
+                "container_id": container_id,
+                "container_name": container_name,
+                "k8s_pod_name": pod,
+                "k8s_namespace": namespace,
+                "service_name": service,
+                "process_pid": process_pid,
+                "metric": metric or "kepler_container_cpu_joules_total",
+                "zone": zone if zone is not None else "package",
+                "source_version": source_version,
+                "source_file": file.filename,
+            }
+        )
+        try:
+            result = import_text(db, adapter, text, options=options)
+        except AdapterError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return result
+
+    # ------------------------------------------------------------------ OTLP receiver
+    @app.post("/v1/traces", tags=["otlp"], summary="OTLP/HTTP trace receiver (protobuf or JSON)")
+    async def otlp_traces(request: Request) -> Response:
+        body = await request.body()
+        content_type = request.headers.get("content-type", "")
+        policy: RedactionPolicy = request.app.state.redaction
+        try:
+            spans = parse_otlp_request(body, content_type, policy)
+        except OtlpParseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db = Database(app.state.db_path)
+        try:
+            db.migrate()
+            db.insert_spans(spans)
+        finally:
+            db.close()
+        is_json = "json" in content_type.lower() or (
+            not content_type and body.lstrip()[:1] == b"{"
+        )
+        if is_json:
+            return JSONResponse({"partialSuccess": {}})
+        return Response(
+            content=ExportTraceServiceResponse().SerializeToString(),
+            media_type="application/x-protobuf",
+        )
+
+    # ------------------------------------------------------------------ optional static UI
+    if web_dir is not None:
+        web_path = Path(web_dir)
+        if (web_path / "index.html").is_file():
+            app.mount("/", StaticFiles(directory=str(web_path), html=True), name="ui")
+
+    return app
+
+
+def _observation_detail(obs: MeasurementObservation) -> dict[str, Any]:
+    payload = obs.model_dump(mode="json")
+    payload["derived_scalar"] = _derive_scalar(obs)
+    return payload
+
+
+def _derive_scalar(obs: MeasurementObservation) -> dict[str, Any] | None:
+    """Show the single derived scalar relevant to allocation, clearly labelled as derived."""
+    from ..schemas import MeasurementType
+
+    if obs.measurement_type == MeasurementType.energy:
+        return {
+            "label": "Window energy",
+            "value": obs.normalized_value,
+            "unit": "J",
+            "derivation": "normalized from reported value/unit (base unit joule)",
+        }
+    if obs.measurement_type == MeasurementType.power:
+        joules = obs.normalized_value * obs.duration_seconds()
+        return {
+            "label": "Window energy (constant-average-power assumption)",
+            "value": joules,
+            "unit": "J",
+            "derivation": "normalized power (W) × window duration (s)",
+        }
+    return None

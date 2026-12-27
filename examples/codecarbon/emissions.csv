@@ -1,0 +1,2 @@
+timestamp,project_name,run_id,duration,emissions,energy_consumed,cpu_energy,gpu_energy,ram_energy,country_iso_code,region,tracking_mode,codecarbon_version,cpu_model
+2026-03-01T12:00:10+00:00,example-storefront,run-2026-03-01-a,10,0.00048,0.0020,0.0013,0.0,0.0007,DE,eu-west,process,3.3.3,Example CPU

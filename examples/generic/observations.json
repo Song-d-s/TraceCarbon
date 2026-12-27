@@ -1,0 +1,73 @@
+{
+  "observations": [
+    {
+      "source": "example-estimator",
+      "source_version": "1.2.0",
+      "measurement_type": "energy",
+      "value": 3.6,
+      "unit": "kJ",
+      "period_start": "2026-03-01T12:00:00Z",
+      "period_end": "2026-03-01T12:00:10Z",
+      "method": "modeled_estimate",
+      "direct_measurement": false,
+      "evidence_class": "estimated",
+      "collection_method": "Illustrative generic-json fixture: modelled from a CPU utilisation trace.",
+      "target": {
+        "host_name": "demo-host",
+        "container_id": "ctr-storefront-01",
+        "container_name": "storefront",
+        "service_name": "storefront"
+      },
+      "hardware": {"cpu_model": "Example CPU", "meter": "none (model)"},
+      "quality": {
+        "grade": "low",
+        "warnings": ["EXAMPLE FIXTURE - not a real measurement."],
+        "limitations": ["Modelled from utilisation; no hardware counter was read.", "Targets the whole window, not a span."]
+      }
+    },
+    {
+      "source": "example-platform-meter",
+      "source_version": "0.9.0",
+      "measurement_type": "power",
+      "value": 38.0,
+      "unit": "W",
+      "period_start": "2026-03-01T12:00:04Z",
+      "period_end": "2026-03-01T12:00:08Z",
+      "method": "measured_platform_telemetry",
+      "direct_measurement": true,
+      "evidence_class": "measured",
+      "collection_method": "Illustrative generic-json fixture: constant platform power sample averaged over the window.",
+      "target": {
+        "host_name": "demo-host",
+        "container_id": "ctr-storefront-01",
+        "container_name": "storefront",
+        "service_name": "storefront"
+      },
+      "hardware": {"meter": "example powercap zone", "zone": "package"},
+      "quality": {
+        "grade": "medium",
+        "warnings": ["EXAMPLE FIXTURE - not a real measurement."],
+        "limitations": ["Constant-power assumption over the window.", "Whole-container scope, not per span."]
+      }
+    },
+    {
+      "source": "example-grid-fixture",
+      "source_version": "2026-03-01",
+      "measurement_type": "carbon_intensity",
+      "value": 210.0,
+      "unit": "gCO2e/kWh",
+      "period_start": "2026-03-01T12:00:00Z",
+      "period_end": "2026-03-01T12:00:10Z",
+      "method": "synthetic_fixture",
+      "direct_measurement": false,
+      "evidence_class": "synthetic",
+      "collection_method": "Illustrative generic-json fixture: synthetic grid intensity.",
+      "target": {"service_name": "storefront"},
+      "quality": {
+        "grade": "unknown",
+        "warnings": ["SYNTHETIC FIXTURE - not a measurement of any real grid."],
+        "limitations": ["For SCI arithmetic demonstration only."]
+      }
+    }
+  ]
+}

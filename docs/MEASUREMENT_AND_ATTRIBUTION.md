@@ -1,0 +1,237 @@
+# Measurement and Attribution
+
+This document describes how a number enters TraceCarbon, how it is correlated to spans and
+how it is allocated. The guiding rule: **an allocated share is never called a
+measurement**.
+
+## 1. Measurement model
+
+A `MeasurementObservation` is one quantity for one target over one half-open window
+`[period_start, period_end)`.
+
+| Field group | Fields |
+|---|---|
+| What was reported | `value`, `unit` |
+| Derived normalisation | `normalized_value`, `normalized_unit` (base units J, W, gCO2e, gCO2e/kWh) |
+| Who reported it | `source`, `source_version`, `adapter`, `collection_method` |
+| How reliable it is | `method`, `direct_measurement`, `evidence_class`, `quality` |
+| Where it applies | `target` (`ResourceIdentity`), `hardware` |
+| When | `period_start`, `period_end`, `sampled_at` |
+| Where it came from | `raw_reference` (`source_file`, `row`, `imported_from`, `extra`) |
+
+### Evidence-class rule
+
+```
+method == synthetic_fixture                               -> synthetic
+direct_measurement and method in (measured_platform_telemetry,
+                                  measured_hardware_counter) -> measured
+otherwise                                                 -> estimated
+```
+
+`evidence_class` is derived, not chosen. An adapter (or generic JSON) that supplies a
+contradictory class raises a validation error. `allocated` is reserved for
+`AllocationRecord` and cannot be assigned to an observation.
+
+### Base units
+
+Energy is stored in joules, power in watts, carbon mass in gCO2e and carbon intensity in
+gCO2e/kWh. A 1 kWh reading is stored as `value=1, unit="kWh"` and
+`normalized_value=3600000, normalized_unit="J"`. For a power observation the window energy
+used by allocation is `normalized_value (W) × duration_seconds`, which is a **derived**
+scalar and shown as such (with the constant-average-power assumption) in the API detail
+endpoint.
+
+## 2. Adapters
+
+Adapters are pure functions from text to observations. They never call the network,
+never read the database and never modify the input. The CLI and API use the same parsers.
+
+| Adapter id | Source / version checked (2026-12-27) | Input | Evidence class | Quality | Notes |
+|---|---|---|---|---|---|
+| `codecarbon-csv` | CodeCarbon v3.3.3 (MIT) | `emissions.csv` | `estimated` | medium | Uses `energy_consumed` (kWh) or falls back to `cpu_energy + gpu_energy + ram_energy`. CodeCarbon is a tracked-run estimate; RAM power is modelled. `timestamp` (UTC) + `duration` gives the window. Hostname is not in the CSV and must be supplied by the operator. |
+| `powerjoular-csv` | PowerJoular 2.0.0 (GPL-3.0, **format only**) | System CSV or process CSV | `measured` | medium | Each pair of consecutive samples becomes a window at average power `P` watts. System file uses `Total Power`; process file uses `CPU Power`. `CPU Usage` is retained in raw reference. Gaps larger than 3× median are flagged in warnings. |
+| `kepler-prometheus` | Kepler v0.14.3 (Apache-2.0) | Prometheus text exposition snapshot | `measured` | medium | Reads one cumulative counter (default `kepler_container_cpu_joules_total`) for one `--metric` and one `--zone`. Consecutive samples for the same label set produce a delta; negative deltas (counter reset) are skipped with a warning. Labels map to `container_id`, `container_name`, `pod`, `node`, `zone`. |
+| `generic-json` | TraceCarbon schema v1 | JSON array or `{"observations": [...]}` | derived from `method` + `direct_measurement` | caller-supplied | For custom instrumentation. The caller declares method and directness; a contradictory `evidence_class` is rejected. |
+| `synthetic.fixture` | internal | n/a | `synthetic` | unknown | Demo generator only; every observation carries the synthetic warning and limitations. |
+
+**Planned, not implemented:** `scaphandre-prometheus`, `green-metrics-tool-export`,
+`spanergy`. They appear in `/api/v1/adapters` with `status: "planned"` so the UI and CLI
+tell the truth about coverage. Importing them fails with an explicit error.
+
+### Licence notes
+
+* CodeCarbon (MIT) and Kepler (Apache-2.0) are permissively licensed; only their file
+  formats are read.
+* PowerJoular is **GPL-3.0**. TraceCarbon contains no PowerJoular code; it parses CSV text
+  the operator exports from PowerJoular.
+* Green Metrics Tool is **AGPL-3.0**. No code is copied or linked. A future adapter would
+  import exported data only.
+* Spanergy is research prior art. Its allocation idea is reimplemented independently and
+  documented as prior art in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) (ADR-007).
+
+## 3. Correlation (identity + time)
+
+Correlation decides which observation **could** apply to a span. It is computed on demand
+from stored spans and observations and is not stored.
+
+### Identity tiers
+
+From strongest to weakest:
+
+| Rank | Basis | Rule |
+|---|---|---|
+| 5 | `container_id` | Both sides must have it; values must be equal after runtime-prefix stripping. Conflict → no match. |
+| 4 | `pod_name` (`k8s.pod.name`) | Names must match; if both sides have `k8s.namespace.name` or `k8s.container.name`, those must also match. Conflict → no match. |
+| 3 | `host_id` / `host_name` | Both sides must have the value; conflict → no match. |
+| 1 | `service_name` | Only when the observation carries **no** container, pod or host identity and names match. |
+
+Additional rules:
+
+* A container- or pod-scoped observation (has `container_id` or `k8s_pod_name`) **never**
+  matches a span that has neither container id nor pod name. There is no fallback to host
+  or service for container-scoped measurements.
+* A host-scoped observation (has `host_id` or `host_name`) never falls back to service
+  name when the span has no matching host.
+* If both container and pod identities exist and match at different tiers, the strongest
+  matching tier is used.
+* Matching uses only the strongest tier that matches for a span. Weaker tiers are ignored
+  even if they would also match.
+* If the strongest tier matches observations with more than one distinct target, the
+  result is `ambiguous`.
+
+### Time overlap
+
+Windows are half-open `[start, end)`. A span with positive duration overlaps an
+observation when `min(span_end, obs_end) − max(span_start, obs_start) > 0`. An observation
+that ends exactly when a span starts does not overlap. A zero-duration span is treated as
+a point and overlaps only if `obs_start ≤ t < obs_end`.
+
+### Outcome
+
+`correlate_span` returns one of:
+
+* `correlated` — one or more time-overlapping observations at the winning tier, with at
+  most one observation per `(source, measurement_type)` series overlapping each other.
+  Matches include basis, overlap seconds, fraction of the observation window inside the
+  span window, source, type, value, unit and evidence class.
+* `ambiguous` — competing targets at the winning tier, or two overlapping observations
+  from the same source and measurement type (which would double count). Candidate ids are
+  listed; nothing is silently picked.
+* `unmatched` — no identity match, or identity matched but no time overlap. The reason and
+  identity-conflict warnings are preserved.
+
+Coarse matches are labelled: a host-level observation matched to a container/pod span is
+still `correlated`, but every warning says it is coarse; a service-name match carries a
+warning that instances cannot be distinguished.
+
+## 4. Allocation policy `concurrent-equal-share/v1`
+
+Correlation says what *could* apply. Allocation says how much of an accepted observation
+is assigned to each span, and it records what cannot be assigned.
+
+### Scope of inputs
+
+* Only `energy` and `power` observations with `normalized_value > 0` are allocatable.
+  Carbon-emission observations and carbon-intensity inputs are not allocated to spans.
+* Observations and spans are filtered to the requested `[window_start, window_end]`
+  (overlap for observations via `period_end > start AND period_start < end`; spans via
+  `start_time < end AND end_time > start` when bounded).
+* A power observation of `P` watts over `D` seconds contributes `P × D` joules as its
+  observation energy.
+
+### Eligibility and precedence
+
+For each span, candidate observations must match by identity (`identity_basis` not
+`none`) and overlap in time. Among candidate observations the highest identity strength
+wins (container before pod before host before service). Inside the winning tier:
+
+* container/pod-scoped targets take precedence over host targets, which take precedence
+  over service targets, using each target's scope rank;
+* observations are considered from the strongest tier downwards;
+* a span may receive shares from several **non-overlapping** windows of the same target
+  (consecutive observations);
+* if two candidate observations for the same span overlap in time, the later one in the
+  ordering (by target key, observation id) is skipped for that span with a warning, so no
+  time slice is counted twice;
+* when a higher-precedence observation overlaps a lower-precedence one, the lower one is
+  only eligible for a span in the time regions not already covered by the higher one.
+
+The implementation resolves these rules per span as a set of eligible
+`(observation, clip_start, clip_end)` windows. The run records `observations_skipped`
+and warnings when windows are dropped.
+
+### Equal-share sweep
+
+For each accepted observation with energy `E` and window `[w0, w1)` of length `L`:
+
+1. Collect boundary points `w0`, `w1` and every clipped span start/end inside the window.
+2. Sort and iterate consecutive boundaries `[a, b)`. Skip empty intervals.
+3. Active spans are those eligible for this observation with `clip_start ≤ a` and
+   `clip_end ≥ b`.
+4. `slice_energy = E × (b − a) / L`.
+5. If no span is active, add `slice_energy` to the observation's **unattributed** total.
+6. Otherwise add `slice_energy / len(active)` to each active span.
+
+Consequences:
+
+* Energy is conserved exactly: for every accepted observation,
+  `Σ allocated shares + unattributed energy = E` (up to floating point). The run reports
+  `matched_observation_joules`, `allocated_joules_total`, `unattributed_joules_total` and
+  `conservation_ratio = allocated / matched`.
+* Overlapping spans (concurrent requests, or parent/child pairs) share a slice; they are
+  never added. A trace can therefore never be allocated more than the energy in its
+  overlapping windows.
+* A span covering 10% of an observation window receives at most 10% of the energy (less
+  if it shares time with other spans).
+* Summing per-span shares of a trace is meaningful as "energy allocated to this trace"
+  only under the policy's assumptions. Shares of parent and child are not additive costs.
+
+### Recorded result
+
+Each `AllocationRecord` contains: policy id/version, observation ids, trace id, span id,
+service, `target_basis`, `allocated_joules`, `allocated_unit: "J"`,
+`evidence_class: "allocated"`, policy `basis` string, `inputs` (see below), quality
+(capped at `medium`, never promoted), assumptions, limitations, engine version and
+computed time. `inputs` records the contributing observation details (window, energy,
+active counts, slices).
+
+`AllocationRun` records window, counts, totals, conservation ratio, unattributed slices
+(with observation id, service, start, end, joules), warnings, engine version.
+
+### What the policy deliberately does not do
+
+* It does not claim the span's energy was measured.
+* It does not weight by CPU time, request count or duration beyond time occupancy.
+* It does not treat background energy as separable; background inside windows that
+  overlap active spans is spread across active spans.
+* It does not represent untraced or unsampled work; that is why unattributed energy is
+  reported rather than reassigned.
+* It does not allocate carbon-emission observations.
+
+### Prior art
+
+Spanergy (CCGrid 2026, arXiv:2607.24902) allocates power to concurrent spans with
+equal shares over right-open slices and reports a conservation ratio flagged above 1.01.
+TraceCarbon's policy implements the same idea as a versioned, tested, open policy and
+adds identity precedence, ambiguity refusal, conservation accounting and unattributed
+tracking. No Spanergy code is used.
+
+## 5. Worked example
+
+Two spans run on container `ctr-a`:
+
+* span S1: 10:00:00–10:00:04 (4 s)
+* span S2: 10:00:02–10:00:08 (6 s)
+* observation O1: 10:00:00–10:00:08, target `container_id=ctr-a`, `E = 80 J`
+
+Slices:
+
+| Slice | Length | Active | Slice energy | S1 | S2 |
+|---|---|---|---|---|---|
+| [00, 02) | 2 s | S1 | 20 J | 20 J | – |
+| [02, 04) | 2 s | S1, S2 | 20 J | 10 J | 10 J |
+| [04, 08) | 4 s | S2 | 40 J | – | 40 J |
+
+Totals: S1 = 30 J, S2 = 50 J, allocated = 80 J, unattributed = 0 J, conservation ratio
+= 80 / 80 = 1.0. If S1 started at 10:00:02 instead, [00, 02) has no active span and 20 J
+is reported as unattributed: allocated = 60 J, ratio = 0.75.

@@ -1,0 +1,188 @@
+import json
+import sys
+
+import pytest
+
+from tracecarbon import __version__
+from tracecarbon.cli import main
+
+CODECARBON = (
+    "timestamp,project_name,run_id,duration,emissions,energy_consumed,cpu_energy,gpu_energy,ram_energy,tracking_mode\n"
+    "2026-03-01T12:00:00+00:00,checkout,run-1,120,0.5,0.004,0.002,0.0,0.002,machine\n"
+)
+
+
+def run_cli(capsys, *args):
+    code = main(list(args))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_version_flag():
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert __version__
+
+
+def test_demo_seed_status_allocate_correlate_flow(tmp_path, capsys):
+    db = str(tmp_path / "cli.db")
+    code, out, err = run_cli(
+        capsys, "demo", "seed", "--db", db, "--windows", "2", "--window-minutes", "2",
+        "--now", "2026-03-01T12:00:00Z", "--seed", "7",
+    )
+    assert code == 0
+    seeded = json.loads(out)
+    assert seeded["seeded"] is True
+    assert "SYNTHETIC" in err
+
+    code, out, _ = run_cli(capsys, "status", "--db", db)
+    status = json.loads(out)
+    assert status["version"] == __version__
+    assert status["schema_version"] == 1
+    assert status["spans"] == seeded["spans"]
+    assert status["observations"] == seeded["observations"]
+    assert status["sci_reports"] == 2
+
+    code, out, _ = run_cli(capsys, "correlate", "--db", db)
+    summary = json.loads(out)
+    assert summary["spans_considered"] == seeded["spans"]
+    assert summary["status_counts"]["correlated"] > 0
+
+    code, out, _ = run_cli(
+        capsys, "allocate", "--db", db,
+        "--window-start", "2026-03-01T11:56:00Z", "--window-end", "2026-03-01T12:00:00Z",
+    )
+    run = json.loads(out)
+    assert run["records_stored"] > 0
+    assert run["run"]["policy"] == "concurrent-equal-share/v1"
+
+
+def test_adapters_command_lists_registry(capsys):
+    code, out, _ = run_cli(capsys, "adapters")
+    rows = json.loads(out)
+    assert code == 0
+    ids = {r["id"]: r for r in rows}
+    assert ids["codecarbon-csv"]["status"] == "available"
+    assert ids["scaphandre-prometheus"]["status"] == "planned"
+    assert ids["powerjoular-csv"]["license"].startswith("GPL-3.0")
+
+
+def test_import_command_from_file_and_stdin(tmp_path, capsys):
+    db = str(tmp_path / "imp.db")
+    csv_path = tmp_path / "emissions.csv"
+    csv_path.write_text(CODECARBON, encoding="utf-8")
+    code, out, _ = run_cli(
+        capsys, "import", "codecarbon-csv", str(csv_path), "--db", db,
+        "--host", "node-1", "--container-id", "ctr-1", "--service", "checkout",
+    )
+    assert code == 0
+    first = json.loads(out)
+    assert first["inserted"] == 1
+    assert first["evidence_classes"] == ["estimated"]
+    assert "preview" not in first
+
+    # Identical import again: idempotent.
+    code, out, _ = run_cli(
+        capsys, "import", "codecarbon-csv", str(csv_path), "--db", db,
+        "--host", "node-1", "--container-id", "ctr-1", "--service", "checkout", "--preview",
+    )
+    second = json.loads(out)
+    assert second["inserted"] == 0 and second["duplicates_skipped"] == 1
+    assert second["preview"][0]["evidence_class"] == "estimated"
+
+
+def test_import_command_errors(tmp_path, capsys):
+    db = str(tmp_path / "imp.db")
+    code, _, err = run_cli(capsys, "import", "codecarbon-csv", str(tmp_path / "missing.csv"), "--db", db)
+    assert code == 2 and "file not found" in err
+
+    no_identity = tmp_path / "emissions.csv"
+    no_identity.write_text(CODECARBON, encoding="utf-8")
+    code, _, err = run_cli(capsys, "import", "codecarbon-csv", str(no_identity), "--db", db)
+    assert code == 2 and "identity" in err
+
+    code, _, err = run_cli(capsys, "import", "no-such-adapter", str(no_identity), "--db", db, "--host", "h")
+    assert code == 2 and "unknown or non-import adapter" in err
+
+
+def test_import_from_stdin(tmp_path, capsys, monkeypatch):
+    db = str(tmp_path / "stdin.db")
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(CODECARBON))
+    code, out, _ = run_cli(
+        capsys, "import", "codecarbon-csv", "-", "--db", db, "--host", "node-1", "--container-id", "ctr-1"
+    )
+    assert code == 0
+    assert json.loads(out)["inserted"] == 1
+
+
+def test_import_command_enforces_max_import_bytes(tmp_path, capsys, monkeypatch):
+    db = str(tmp_path / "cap.db")
+    csv_path = tmp_path / "emissions.csv"
+    csv_path.write_text(CODECARBON, encoding="utf-8")
+    monkeypatch.setenv("TRACECARBON_MAX_IMPORT_BYTES", "32")
+    code, out, err = run_cli(
+        capsys, "import", "codecarbon-csv", str(csv_path), "--db", db,
+        "--host", "node-1", "--container-id", "ctr-1",
+    )
+    assert code == 2
+    assert out == ""
+    assert "above TRACECARBON_MAX_IMPORT_BYTES=32" in err
+    # The rejected file was not imported.
+    code, out, _ = run_cli(capsys, "status", "--db", db)
+    assert json.loads(out)["observations"] == 0
+
+
+def test_sci_calculate_from_flags_and_request_file(tmp_path, capsys):
+    db = str(tmp_path / "sci.db")
+    base = [
+        "sci", "calculate", "--db", db,
+        "--boundary", "checkout service", "--functional-unit", "request", "--r", "100",
+        "--period-start", "2026-03-01T12:00:00Z", "--period-end", "2026-03-01T13:00:00Z",
+    ]
+    code, out, _ = run_cli(
+        capsys, *base,
+        "--energy-kwh", "2", "--energy-source", "fixture meter", "--energy-class", "measured",
+        "--intensity", "250", "--intensity-source", "fixture grid", "--intensity-class", "measured",
+        "--embodied-g", "500", "--embodied-source", "fixture LCA", "--embodied-class", "estimated",
+    )
+    assert code == 0
+    report = json.loads(out)
+    # O = 2 kWh * 250 g/kWh = 500 g; C = 500 + 500 = 1000 g; SCI = 1000 / 100 = 10
+    assert report["status"] == "complete"
+    assert report["result"]["sci_value"] == pytest.approx(10.0)
+
+    code, out, _ = run_cli(
+        capsys, "sci", "calculate", "--db", db,
+        "--boundary", "checkout service", "--functional-unit", "request", "--r", "100",
+        "--period-start", "2026-03-01T12:00:00Z", "--period-end", "2026-03-01T13:00:00Z",
+        "--format", "markdown", "--energy-kwh", "2", "--energy-source", "fixture meter",
+    )
+    # Missing --functional-unit etc. are present in base[:10]; embodied omitted -> incomplete report in markdown.
+    assert code == 0
+    assert "Incomplete — no SCI value was produced." in out
+    assert "embodied emissions (M)" in out
+
+    request_file = tmp_path / "request.json"
+    request_file.write_text(json.dumps({
+        "boundary": "from file",
+        "functional_unit": "request",
+        "r_value": 50,
+        "period_start": "2026-03-01T12:00:00Z",
+        "period_end": "2026-03-01T13:00:00Z",
+        "energy": {"value": 1, "unit": "kWh", "source": "file fixture", "evidence_class": "measured"},
+        "carbon_intensity": {"value": 100, "unit": "gCO2e/kWh", "source": "file", "evidence_class": "measured"},
+        "embodied": {"value": 0, "unit": "gCO2e", "source": "file", "evidence_class": "measured"},
+    }), encoding="utf-8")
+    code, out, _ = run_cli(capsys, "sci", "calculate", "--db", db, "--request", str(request_file))
+    assert code == 0
+    assert json.loads(out)["result"]["sci_value"] == pytest.approx(2.0)
+
+    code, _, err = run_cli(capsys, "sci", "calculate", "--db", db)
+    assert code == 2 and "pass --request FILE" in err
+
+
+def test_invalid_datetime_is_reported(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        run_cli(capsys, "correlate", "--db", str(tmp_path / "x.db"), "--start", "yesterday")
+    assert "ISO-8601" in str(exc.value)

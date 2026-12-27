@@ -1,0 +1,165 @@
+# Architecture
+
+TraceCarbon is one Python package, one SQLite file and one static web UI. It has no
+background workers, no message broker and no outbound network calls.
+
+## System context
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        SDK[OpenTelemetry SDKs / Collectors]
+        CC[CodeCarbon emissions.csv]
+        PJ[PowerJoular CSV]
+        KP[Kepler Prometheus snapshot]
+        GJ[Generic JSON snapshot]
+    end
+
+    subgraph TraceCarbon
+        OTLP["POST /v1/traces\n(OTLP protobuf / JSON)"]
+        IMP["POST /api/v1/import\n(adapter registry)"]
+        CORE[Core: units, schemas, correlation,\nallocation, SCI]
+        DB[(SQLite\ntracecarbon.db)]
+        API["/api/v1/* HTTP API"]
+        WEB[React UI served from /\napps/web/dist]
+    end
+
+    SDK --> OTLP --> DB
+    CC --> IMP
+    PJ --> IMP
+    KP --> IMP
+    GJ --> IMP
+    IMP --> CORE --> DB
+    DB --> API
+    WEB --> API
+    CLI[tracecarbon CLI] --> CORE
+    CLI --> DB
+```
+
+The **CLI and API share the same service layer** (`tracecarbon.service`). Neither contains
+business rules that the other lacks: parsing, correlation, allocation and SCI arithmetic
+live in pure modules.
+
+## Layers
+
+| Layer | Modules | Responsibility |
+|---|---|---|
+| Units | `units.py` | Dimension table, base units (J, W, gCO2e, gCO2e/kWh), conversion and normalisation |
+| Schemas | `schemas.py` | Pydantic v2 models, enums, evidence-class derivation, deterministic ids |
+| OTLP | `otlp.py` | Protobuf/JSON decode with `opentelemetry-proto`, ID normalisation, redaction policy |
+| Adapters | `adapters/*` | Pure functions `text → list[MeasurementObservation]`; registry metadata |
+| Correlation | `correlation.py` | Strongest-identity matching, half-open overlap, ambiguity detection |
+| Allocation | `allocation.py` | Versioned `concurrent-equal-share/v1` policy, conservation accounting |
+| SCI | `sci.py` | Unit-safe calculation, incomplete-input refusal, SHA-256, Markdown export |
+| Storage | `storage.py` | SQLite `Database`, numbered migrations, parameterised queries |
+| Demo | `demo.py` | Deterministic synthetic dataset, guarded seeding/reset |
+| Service | `service.py` | Orchestration used by both CLI and API; overview, traces, allocations |
+| API | `api/app.py` | FastAPI factory, routes, validation, static UI mount, security headers |
+| CLI | `cli.py` | `serve`, `import`, `correlate`, `allocate`, `sci calculate`, `adapters`, `demo`, `status` |
+| Web UI | `apps/web` | React + TypeScript + Vite SPA |
+| Demo service | `apps/demo-service` | OTel-instrumented FastAPI service that exports OTLP/HTTP spans |
+
+## Data flow
+
+1. **Trace ingest.** An OTel SDK or Collector sends `ExportTraceServiceRequest` to
+   `POST /v1/traces`. The body is parsed by `otlp.parse_otlp_request`, redacted according
+   to `RedactionPolicy`, mapped to `SpanRecord` and inserted (`INSERT OR IGNORE` on
+   `span_id`, so duplicate delivery is idempotent).
+2. **Measurement import.** A snapshot is posted to `POST /api/v1/import` (or read by the
+   CLI). The selected adapter validates and normalises rows into
+   `MeasurementObservation`s. The deterministic `observation_id` makes re-import
+   idempotent. Nothing is allocated automatically on import.
+3. **Correlation.** `correlate_span` derives `correlated` / `ambiguous` / `unmatched`
+   on demand against stored observations. It is shown in the UI and summaries but is not
+   stored as evidence.
+4. **Allocation.** `POST /api/v1/allocations/run` or `tracecarbon allocate` runs
+   `concurrent-equal-share/v1` over observations and spans in the requested window. Each
+   accepted observation's prior allocations are replaced transactionally; rules from
+   earlier runs are kept, and unattributed energy is recorded in the run.
+5. **SCI.** `POST /api/v1/sci/calculate` or `tracecarbon sci calculate` evaluates the SCI
+   formula over explicit inputs, stores the report, and optionally exports Markdown or
+   JSON. Missing inputs yield an incomplete report with no result.
+
+## HTTP API
+
+All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger at
+`/docs`). The OTLP route uses the protocol-standard path `/v1/traces`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/health` | Version, schema version and storage counts |
+| GET | `/api/v1/adapters` | Available and planned measurement adapters with licences |
+| GET | `/api/v1/overview` | Totals, evidence-class breakdown, sources, latest allocation, synthetic notice |
+| GET | `/api/v1/services` | Services with latency percentiles, errors, correlation counts, allocated energy |
+| GET | `/api/v1/traces` | Paginated trace summaries (filters: service, status, search, window) |
+| GET | `/api/v1/traces/{trace_id}` | Trace detail: spans, per-span correlation, allocations, conservation note |
+| GET | `/api/v1/measurements` | Paginated observations (filters: source, type, class, host, container, service, window) |
+| GET | `/api/v1/measurements/{observation_id}` | Observation detail plus the labelled derived scalar used by allocation |
+| GET | `/api/v1/correlation/summary` | Derived correlation counts by service and basis |
+| POST | `/api/v1/allocations/run` | Run and store an allocation for a window |
+| GET | `/api/v1/allocations` | Paginated allocation records (filter by trace, span, service, run) |
+| GET | `/api/v1/allocations/runs` | Recent allocation runs |
+| GET | `/api/v1/allocations/summary` | Allocated totals for a trace/service/span scope |
+| POST | `/api/v1/sci/calculate` | Validate, calculate and store an SCI report (201) |
+| GET | `/api/v1/sci/reports` | Paginated stored reports |
+| GET | `/api/v1/sci/reports/{report_id}` | One report with steps, warnings, hash and disclaimer |
+| GET | `/api/v1/sci/reports/{report_id}/export` | `?format=markdown` or `?format=json` attachment |
+| POST | `/api/v1/import` | Multipart measurement snapshot import with identity fields |
+| POST | `/v1/traces` | OTLP/HTTP trace receiver (protobuf or JSON) |
+
+**Conventions**
+
+* Pagination: `limit` (1–200) and `offset` (≥0); list responses include `total`, `limit`,
+  `offset`.
+* Time filters: ISO-8601 `start` and `end`; naive timestamps are treated as UTC.
+* Errors: FastAPI `{"detail": ...}`; `404` for missing resources, `422` for schema or
+  semantic validation failures, `413` for oversized imports, `400` for malformed OTLP.
+* Computed responses state their nature in `note`, `policy_note` or `allocated_note`.
+
+## Storage
+
+Single SQLite file (default `data/tracecarbon.db`, override `TRACECARBON_DB` or
+`--db`). WAL journal mode, `synchronous=NORMAL`. Migrations are numbered tuples applied
+in order in a transaction; v1 creates six tables. The API opens a short-lived `Database`
+per request. See [DATA_MODEL.md](DATA_MODEL.md).
+
+## Web UI
+
+`apps/web` is a Vite + React 19 + TypeScript single-page app. `npm run build` writes
+`apps/web/dist`; `tracecarbon serve` mounts that directory at `/` when it exists. The UI
+is a client-side application with seven routes across six sections (hash routing so static
+hosting works without server rewrites):
+
+| Route | View | Core question answered |
+|---|---|---|
+| `#/overview` | Overview | What evidence do we hold and how strong is it? |
+| `#/services` | Service explorer | Which services emit traces, and how do they correlate? |
+| `#/traces` | Trace list + detail | For this request, which spans are covered and by what? |
+| `#/measurements` | Measurement explorer | What was actually reported, by which source, and how reliable is it? |
+| `#/sci` | SCI workspace | What SCI draft follows from explicit, sourced inputs? |
+| `#/integrations` | Integrations | How do I send traces and import measurements? |
+
+### Interface identity
+
+The design system baseline came from the `ui-ux-pro-max` skill (dark App Shell,
+JetBrains Mono figures, IBM Plex Sans text, 44 px targets, 4.5:1 contrast, reduced-motion
+support). To avoid a generic dashboard look the UI is expressed as an **evidence ledger**:
+near-black slate surfaces, one hairline rule system, no gradient hero cards, no rounded
+pastel stat tiles; evidence classes use one consistent stamp treatment
+(`measured` green, `estimated` amber, `allocated` blue-slate, `synthetic` magenta); all
+figures are tabular monospace; every computed value carries a visible note on how it was
+obtained. The synthetic-data banner is persistent and cannot be dismissed.
+
+## Deployment view
+
+* **Local:** Python virtualenv + `tracecarbon serve` (UI from `apps/web/dist`).
+* **Container:** multi-stage `Dockerfile` builds the UI with Node then installs the Python
+  package; `docker-compose.yml` runs TraceCarbon with an OpenTelemetry Collector and the
+  instrumented demo service. The compose file is statically checked; see
+  [PROJECT_STATUS.md](PROJECT_STATUS.md) for what was executed.
+* **Reverse proxy:** required for TLS/auth if not bound to localhost.
+
+## What is deliberately not in the architecture
+
+No message queue, no auth server, no external grid-intensity API client, no hardware
+probe, no code that performs carbon offsets, no telemetry export to third parties.

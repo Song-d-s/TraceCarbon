@@ -1,0 +1,229 @@
+# TraceCarbon
+
+**Connect OpenTelemetry traces with transparent energy measurements, attribute them with an explicit policy, and calculate SCI from inputs you can defend.**
+
+> **Status: v0.1.0 alpha.** TraceCarbon is an evidence ledger, not a certified product. It does
+> not claim certification or compliance with ISO/IEC 21031:2024. See
+> [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for exactly what was verified, what was
+> not (including Docker), and what is deliberately out of scope.
+
+![TraceCarbon overview — evidence ledger with synthetic demo data](docs/screenshots/desktop-overview.png)
+
+## Why TraceCarbon
+
+OpenTelemetry tells you which request was slow. It does not tell you how much energy that
+request used, or whether the number came from a hardware counter, a model or a guess.
+TraceCarbon sits beside your existing OTel SDK, Collector and measurement tools as an
+interoperability and provenance layer. It keeps five things strictly apart:
+
+| Concept | Where it lives | How it is labelled |
+|---|---|---|
+| Raw measurement / estimate | `observations` | `measured`, `estimated` or `synthetic`, derived from method and direct/indirect status |
+| Derived metric | `normalized_value` in J, W, gCO2e or gCO2e/kWh | Same evidence class as its source |
+| Span-to-measurement correlation | Computed on demand, never stored as evidence | `correlated`, `ambiguous` or `unmatched` with the tier used |
+| Allocation | `allocations` | `allocated` — a policy share, never a measurement |
+| SCI result | `sci_reports` | Derived, with declared inputs, warnings, method and a SHA-256 report hash |
+
+Every observation carries its source, unit, time window, method, quality grade, limitations
+and raw reference. Missing SCI inputs produce `status: "incomplete"` and **no result** —
+TraceCarbon does not invent values.
+
+## Quick start (local, Python 3.11+)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[api,demo,dev]"
+.\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
+.\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
+```
+
+Open <http://127.0.0.1:8420> for the UI and <http://127.0.0.1:8420/docs> for OpenAPI. The
+seeded dataset (three services, ~5.6k spans, eight observations, one allocation run and two
+SCI reports) is **synthetic** and is marked as such in the sidebar, the overview, every
+affected table and every export. It is not a measurement of any real system.
+
+The web UI is a separate Vite app; `tracecarbon serve` mounts `apps/web/dist` if it exists.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for building it (`cd apps/web; npm install;
+npm run build`), running tests and browser checks.
+
+## Screens
+
+| Overview | SCI workspace |
+|---|---|
+| ![Overview](docs/screenshots/desktop-overview.png) | ![SCI calculation result](docs/screenshots/desktop-sci-result.png) |
+
+| Trace detail (span selected) | Measurement detail |
+|---|---|
+| ![Trace detail](docs/screenshots/desktop-trace-detail-selected.png) | ![Measurement detail](docs/screenshots/desktop-measurement-detail.png) |
+
+Routes: `#/overview`, `#/services`, `#/traces`, `#/traces/:trace_id`, `#/measurements`,
+`#/sci`, `#/integrations`. The interface uses a restrained dark "evidence ledger" style
+with local fonts (JetBrains Mono, IBM Plex Sans), 44px controls, keyboard skip link,
+visible focus, reduced-motion handling and mobile layouts. More captures (including mobile)
+are in [docs/screenshots/](docs/screenshots/).
+
+## Sending OpenTelemetry traces
+
+Any OTel SDK or Collector can send OTLP/HTTP traces to `POST /v1/traces`
+(`application/x-protobuf` or `application/json`):
+
+```yaml
+exporters:
+  otlphttp/tracecarbon:
+    endpoint: http://127.0.0.1:8420   # the exporter appends /v1/traces
+```
+
+```powershell
+curl.exe -s -X POST http://127.0.0.1:8420/v1/traces `
+  -H "Content-Type: application/json" `
+  --data-binary "@examples/otlp/otlp_json_trace.json"
+```
+
+Span and resource attributes are allow-listed by default; sensitive key patterns
+(`password`, `token`, `authorization`, `cookie`, `api_key`, …) are always dropped and values
+are truncated to 512 characters. `TRACECARBON_STORE_ALL_ATTRIBUTES=true` stores other
+non-sensitive attributes. Redaction is heuristic defence in depth — configure redaction in
+your SDK/Collector too.
+
+## Importing measurement sources
+
+Available adapters (all tested with synthetic fixtures):
+
+| Adapter id | Input | Evidence | Source tool / licence |
+|---|---|---|---|
+| `codecarbon-csv` | CodeCarbon `emissions.csv` | `estimated` (CodeCarbon runs are modelled) | CodeCarbon v3.3.3, MIT |
+| `powerjoular-csv` | PowerJoular system or process CSV | `measured` for system power; process CPU power only | PowerJoular 2.0.0, GPL-3.0 (format import only) |
+| `kepler-prometheus` | Prometheus text snapshot of `kepler_container_cpu_joules_total` | `measured` | Kepler v0.14.3, Apache-2.0 |
+| `generic-json` | Documented JSON observation shape | Derived per item from declared method/direct status | Your exporter |
+
+Planned and listed honestly as `planned` (no parser yet): `scaphandre-prometheus`,
+`green-metrics-tool-export`, `spanergy`.
+
+```powershell
+# CodeCarbon CSV (estimated)
+tracecarbon import codecarbon-csv examples/codecarbon/emissions.csv `
+  --db data/examples.db --host demo-host --container-id ctr-storefront-01 --service storefront
+
+# PowerJoular system CSV (format import only)
+tracecarbon import powerjoular-csv examples/powerjoular/system.csv `
+  --db data/examples.db --host demo-host --container-id ctr-storefront-01 --service storefront
+
+# Kepler Prometheus snapshot (container identity comes from the series labels)
+tracecarbon import kepler-prometheus examples/kepler/kepler_snapshot.txt `
+  --db data/examples.db --metric kepler_container_cpu_joules_total --zone package
+
+# Generic JSON observations
+tracecarbon import generic-json examples/generic/observations.json --db data/examples.db
+
+tracecarbon correlate --db data/examples.db
+tracecarbon allocate --db data/examples.db
+```
+
+Imports are idempotent (deterministic observation ids), capped at 25 MiB
+(`TRACECARBON_MAX_IMPORT_BYTES`), and also available through `POST /api/v1/import` or the
+Integrations page. See [docs/EXAMPLES.md](docs/EXAMPLES.md) for every expected result.
+
+### Correlation and allocation
+
+Correlation matches stored spans to observations by resource identity tier —
+`container_id` > `pod` > `host_id`/`host_name` > `service_name` — and time overlap, with
+strict container scoping: a container-scoped observation never falls back to host or
+service, and conflicting host identities are refused rather than guessed.
+
+The implemented policy is `concurrent-equal-share/v1`: for each half-open observation window
+`[start, end)`, its energy (power × duration) is divided equally among spans active in the
+window at the strongest matching identity tier. Overlapping windows for the same target are
+skipped and reported. Energy is conserved (`Σ allocated + unattributed = matched observation
+energy`), uncovered time stays explicitly unattributed, and every allocated share is capped
+at `medium` quality and labelled `allocated` — a policy assumption, not a measurement.
+
+### SCI workspace
+
+The implementation follows the GSF **Software Carbon Intensity Specification v1.1.0**
+(reference: ISO/IEC 21031:2024):
+
+```text
+O = E × I          operational emissions (energy × grid carbon intensity)
+C = O + M          total carbon (operational + embodied)
+SCI = C / R        carbon per functional unit
+```
+
+The UI and `POST /api/v1/sci/calculate` accept explicit values with unit, source and
+evidence class (or pick a stored observation as provenance), normalise units, show every
+step, list warnings and limitations, and store a report with a deterministic
+`report_sha256`. Incomplete input sets return `"result": null` plus `missing_inputs`.
+Reports export as Markdown or JSON. TraceCarbon performs arithmetic on declared inputs; it
+does not verify them and does not certify compliance.
+
+## Docker Compose
+
+`docker-compose.yml` defines TraceCarbon (API + UI on 8420), an OpenTelemetry Collector
+(4317/4318), the synthetic instrumented `demo-service` (8099) and a one-shot
+`demo-measurements` feeder that imports the examples, drives the demo service, adds a
+current-window synthetic observation and runs allocation.
+
+```powershell
+docker compose up --build
+```
+
+> **Not executed locally.** The Docker daemon was not running on the build machine, so the
+> container files were statically reviewed and verified only by the feeder/demo service run
+> as local processes. CI is configured to run `docker build` and `docker compose config`.
+> Details and caveats are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
+## API
+
+Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
+`traces/{trace_id}`, `measurements`, `measurements/{observation_id}`,
+`correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
+`allocations/summary`, `import`, `sci/calculate`, `sci/reports`,
+`sci/reports/{report_id}`, `sci/reports/{report_id}/export`. OTLP/HTTP is received at
+`POST /v1/traces`; OpenAPI is served at `/openapi.json` and `/docs`.
+
+## Tests and quality gates
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q                 # 139 tests
+.\.venv\Scripts\python.exe -m ruff check packages tests
+.\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
+
+cd apps\web
+npm run lint; npm run typecheck; npm test -- --run; npm run build
+npm run test:e2e     # Playwright + axe against a running seeded server on :8420
+```
+
+Python tests use deterministic synthetic fixtures only — no live hardware, grid API or
+network. The browser check visits all seven routes at desktop and mobile sizes, exercises
+filtering, span selection, allocation, measurement detail and the incomplete/complete SCI
+flow, and fails on console errors or serious/critical axe violations. CI also runs
+`pip-audit`, `npm audit` and a Docker job. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Documentation
+
+- [Project status and verification record](docs/PROJECT_STATUS.md)
+- [Research](docs/RESEARCH.md) · [Competitor analysis](docs/COMPETITOR_ANALYSIS.md) · [Standards and compatibility](docs/STANDARDS_AND_COMPATIBILITY.md) · [Product differentiation](docs/PRODUCT_DIFFERENTIATION.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Data model](docs/DATA_MODEL.md) · [Technical decisions (ADRs)](docs/TECHNICAL_DECISIONS.md)
+- [Measurement and attribution](docs/MEASUREMENT_AND_ATTRIBUTION.md) · [SCI methodology](docs/SCI_METHODOLOGY.md)
+- [Security notes](docs/SECURITY.md) · [Development guide](docs/DEVELOPMENT.md) · [Examples](docs/EXAMPLES.md) · [Skills and tooling](docs/SKILLS_AND_TOOLING.md)
+
+## Known limitations (short list)
+
+- No authentication, TLS, multi-tenancy or rate limiting; default bind is `127.0.0.1`.
+  Use an authenticating reverse proxy if exposed.
+- Correlation and allocation are CPU-time/energy-only models based on trace timing and
+  resource identity; they do not measure per-span hardware energy. GPU, memory, embodied
+  hardware and network energy are not modelled.
+- `generic-json` trusts declared `method`/`direct_measurement` to classify evidence; it
+  validates shape, not truthfulness. The same applies to SCI declarations.
+- GSF SCI-for-OpenTelemetry semantic conventions are a Pre-Draft and are not adopted as a
+  wire contract; see ADR-012.
+- Scaphandre, Green Metrics Tool and Spanergy adapters are planned, not implemented.
+- Browser check verified with Microsoft Edge on Windows; other browsers are not exercised
+  by the scripted check.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report
+security issues privately as described in [SECURITY.md](SECURITY.md).
+
+Apache-2.0. See [LICENSE](LICENSE).

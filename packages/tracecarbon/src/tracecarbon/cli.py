@@ -1,0 +1,382 @@
+"""TraceCarbon command line interface."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .adapters import AdapterError, ImportOptions, adapter_info
+from .schemas import SCICalculationRequest
+from .service import (
+    correlation_summary,
+    create_sci_report,
+    import_text,
+    run_allocation,
+    storage_status,
+)
+from .storage import Database
+
+
+def _json(data: Any) -> str:
+    return json.dumps(data, indent=2, default=str, ensure_ascii=False)
+
+
+def _dt(value: str | None, name: str) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise SystemExit(f"error: {name} must be an ISO-8601 datetime, got {value!r}") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _open_db(path: str) -> Database:
+    db = Database(path)
+    db.migrate()
+    return db
+
+
+# ---------------------------------------------------------------------------
+# commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+    except ImportError:  # pragma: no cover
+        print("error: serving needs the [api] extra: pip install -e '.[api]'", file=sys.stderr)
+        return 1
+    from .api import create_app
+
+    web_dir = args.web_dir
+    if web_dir is None:
+        candidate = Path.cwd() / "apps" / "web" / "dist"
+        web_dir = str(candidate) if (candidate / "index.html").is_file() else None
+    app = create_app(db_path=args.db, web_dir=web_dir)
+    print(f"TraceCarbon {__version__} -> http://{args.host}:{args.port}  (db: {args.db})")
+    if web_dir:
+        print(f"UI served from {web_dir}")
+    else:
+        print("UI build not found (apps/web/dist); API and /docs only.")
+    uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
+    return 0
+
+
+def _max_import_bytes() -> int:
+    import os
+
+    try:
+        value = int(os.environ.get("TRACECARBON_MAX_IMPORT_BYTES", str(25 * 1024 * 1024)))
+    except ValueError:
+        return 25 * 1024 * 1024
+    return value if value > 0 else 25 * 1024 * 1024
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    db = _open_db(args.db)
+    try:
+        if args.file == "-":
+            text = sys.stdin.read()
+            filename = "<stdin>"
+        else:
+            path = Path(args.file)
+            if not path.is_file():
+                print(f"error: file not found: {path}", file=sys.stderr)
+                return 2
+            size = path.stat().st_size
+            limit = _max_import_bytes()
+            if size > limit:
+                print(
+                    f"error: file is {size} bytes, above TRACECARBON_MAX_IMPORT_BYTES={limit}",
+                    file=sys.stderr,
+                )
+                return 2
+            text = path.read_text(encoding="utf-8-sig")
+            filename = path.name
+        options = ImportOptions(
+            host_name=args.host,
+            host_id=args.host_id,
+            container_id=args.container_id,
+            container_name=args.container_name,
+            k8s_pod_name=args.pod,
+            k8s_namespace=args.namespace,
+            service_name=args.service,
+            process_pid=args.pid,
+            source_version=args.source_version,
+            source_file=filename,
+            metric=args.metric or "kepler_container_cpu_joules_total",
+            zone=args.zone if args.zone is not None else "package",
+        )
+        result = import_text(db, args.adapter, text, options=options)
+    except AdapterError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        db.close()
+    if not args.preview:
+        result.pop("preview", None)
+        result.pop("preview_truncated", None)
+    print(_json(result))
+    return 0
+
+
+def cmd_correlate(args: argparse.Namespace) -> int:
+    db = _open_db(args.db)
+    try:
+        summary = correlation_summary(
+            db, start=_dt(args.start, "--start"), end=_dt(args.end, "--end"), service=args.service
+        )
+    finally:
+        db.close()
+    print(_json(summary))
+    return 0
+
+
+def cmd_allocate(args: argparse.Namespace) -> int:
+    db = _open_db(args.db)
+    try:
+        run, records = run_allocation(
+            db,
+            window_start=_dt(args.window_start, "--window-start"),
+            window_end=_dt(args.window_end, "--window-end"),
+        )
+    finally:
+        db.close()
+    print(_json({"run": run.model_dump(mode="json"), "records_stored": len(records)}))
+    return 0
+
+
+def cmd_sci_calculate(args: argparse.Namespace) -> int:
+    if args.request:
+        raw = sys.stdin.read() if args.request == "-" else Path(args.request).read_text(encoding="utf-8")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            print(f"error: invalid JSON request: {exc}", file=sys.stderr)
+            return 2
+        request = SCICalculationRequest.model_validate(payload)
+    else:
+        missing = [
+            name
+            for name, value in (
+                ("--boundary", args.boundary),
+                ("--functional-unit", args.functional_unit),
+                ("--r", args.r),
+                ("--period-start", args.period_start),
+                ("--period-end", args.period_end),
+            )
+            if value is None
+        ]
+        if missing:
+            print(
+                "error: pass --request FILE or all of " + ", ".join(missing),
+                file=sys.stderr,
+            )
+            return 2
+        from .schemas import EvidenceClass, SCIInputValue
+
+        def input_value(value: float | None, unit: str, source: str | None, evidence: str) -> SCIInputValue | None:
+            if value is None:
+                return None
+            if not source:
+                raise SystemExit(f"error: --{unit.split('/')[0]}-source is required when a value is given")
+            return SCIInputValue(value=value, unit=unit, source=source, evidence_class=EvidenceClass(evidence))
+
+        period_start = _dt(args.period_start, "--period-start")
+        period_end = _dt(args.period_end, "--period-end")
+        if period_start is None or period_end is None:  # pragma: no cover - guarded by `missing` above
+            raise SystemExit("error: --period-start and --period-end are required")
+        request = SCICalculationRequest(
+            boundary=args.boundary,
+            functional_unit=args.functional_unit,
+            r_value=args.r,
+            period_start=period_start,
+            period_end=period_end,
+            energy=input_value(args.energy_kwh, "kWh", args.energy_source, args.energy_class),
+            carbon_intensity=input_value(args.intensity, "gCO2e/kWh", args.intensity_source, args.intensity_class),
+            embodied=input_value(args.embodied_g, "gCO2e", args.embodied_source, args.embodied_class),
+            assumptions=args.assumption or [],
+        )
+    db = _open_db(args.db)
+    try:
+        report = create_sci_report(db, request)
+    finally:
+        db.close()
+    if args.format == "markdown":
+        from .sci import report_to_markdown
+
+        print(report_to_markdown(report))
+    else:
+        print(_json(report.model_dump(mode="json")))
+    return 0
+
+
+def cmd_adapters(_args: argparse.Namespace) -> int:
+    rows = [
+        {
+            "id": a["id"],
+            "status": a["status"],
+            "source": a["source"],
+            "version_checked": a["source_version_checked"],
+            "license": a["license"],
+        }
+        for a in adapter_info()
+    ]
+    print(_json(rows))
+    return 0
+
+
+def cmd_demo_seed(args: argparse.Namespace) -> int:
+    from .demo import seed_demo
+
+    db = _open_db(args.db)
+    try:
+        result = seed_demo(
+            db,
+            now=_dt(args.now, "--now"),
+            windows=args.windows,
+            window_minutes=args.window_minutes,
+            seed=args.seed,
+            reset=args.reset,
+        )
+    finally:
+        db.close()
+    print(_json(result))
+    if result.get("seeded") and result.get("synthetic"):
+        print("\nNOTE: the demo database contains SYNTHETIC data for demonstration only.", file=sys.stderr)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    db = _open_db(args.db)
+    try:
+        status = storage_status(db)
+    finally:
+        db.close()
+    status["version"] = __version__
+    print(_json(status))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# parser
+# ---------------------------------------------------------------------------
+
+
+def _common_db(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--db", default="data/tracecarbon.db", help="SQLite database path (default: data/tracecarbon.db)")
+
+
+def _identity_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--host", help="host.name to attach (needed by CSV sources)")
+    parser.add_argument("--host-id", help="host.id to attach")
+    parser.add_argument("--container-id", help="container.id to attach")
+    parser.add_argument("--container-name", help="container.name to attach")
+    parser.add_argument("--pod", help="k8s.pod.name to attach")
+    parser.add_argument("--namespace", help="k8s.namespace.name to attach")
+    parser.add_argument("--service", help="service.name to attach")
+    parser.add_argument("--pid", type=int, help="process.pid to attach")
+    parser.add_argument("--source-version", help="version of the source tool")
+    parser.add_argument("--source-file", help=argparse.SUPPRESS)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tracecarbon",
+        description="Connect OpenTelemetry traces with transparent energy and carbon evidence.",
+    )
+    parser.add_argument("--version", action="version", version=f"tracecarbon {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_serve = sub.add_parser("serve", help="Run the API, OTLP receiver and built UI")
+    _common_db(p_serve)
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=8420)
+    p_serve.add_argument("--web-dir", help="directory containing the built web UI (default: apps/web/dist)")
+    p_serve.add_argument("--log-level", default="info")
+    p_serve.set_defaults(func=cmd_serve)
+
+    p_import = sub.add_parser("import", help="Import a measurement source snapshot")
+    _common_db(p_import)
+    p_import.add_argument("adapter", help="adapter id, see `tracecarbon adapters`")
+    p_import.add_argument("file", help="snapshot file path, or - for stdin")
+    _identity_args(p_import)
+    p_import.add_argument("--metric", help="Kepler metric name (default kepler_container_cpu_joules_total)")
+    p_import.add_argument("--zone", help="Kepler zone label to import (default package)")
+    p_import.add_argument("--preview", action="store_true", help="include the first imported observations")
+    p_import.set_defaults(func=cmd_import)
+
+    p_corr = sub.add_parser("correlate", help="Summarise derived trace-to-measurement correlation")
+    _common_db(p_corr)
+    p_corr.add_argument("--start")
+    p_corr.add_argument("--end")
+    p_corr.add_argument("--service")
+    p_corr.set_defaults(func=cmd_correlate)
+
+    p_alloc = sub.add_parser("allocate", help="Run the allocation policy and store allocation records")
+    _common_db(p_alloc)
+    p_alloc.add_argument("--window-start")
+    p_alloc.add_argument("--window-end")
+    p_alloc.set_defaults(func=cmd_allocate)
+
+    p_sci = sub.add_parser("sci", help="SCI calculation")
+    sci_sub = p_sci.add_subparsers(dest="sci_command", required=True)
+    p_calc = sci_sub.add_parser("calculate", help="Calculate an SCI report from explicit inputs")
+    _common_db(p_calc)
+    p_calc.add_argument("--request", help="JSON file (or - for stdin) matching SCICalculationRequest")
+    p_calc.add_argument("--boundary")
+    p_calc.add_argument("--functional-unit")
+    p_calc.add_argument("--r", type=float, help="functional unit count R")
+    p_calc.add_argument("--period-start")
+    p_calc.add_argument("--period-end")
+    p_calc.add_argument("--energy-kwh", type=float)
+    p_calc.add_argument("--energy-source")
+    p_calc.add_argument("--energy-class", default="measured")
+    p_calc.add_argument("--intensity", type=float, help="grid carbon intensity")
+    p_calc.add_argument("--intensity-source")
+    p_calc.add_argument("--intensity-class", default="estimated")
+    p_calc.add_argument("--embodied-g", type=float)
+    p_calc.add_argument("--embodied-source")
+    p_calc.add_argument("--embodied-class", default="estimated")
+    p_calc.add_argument("--assumption", action="append")
+    p_calc.add_argument("--format", choices=["json", "markdown"], default="json")
+    p_calc.set_defaults(func=cmd_sci_calculate)
+
+    p_adapters = sub.add_parser("adapters", help="List measurement source integrations")
+    p_adapters.set_defaults(func=cmd_adapters)
+
+    p_demo = sub.add_parser("demo", help="Demo helpers")
+    demo_sub = p_demo.add_subparsers(dest="demo_command", required=True)
+    p_seed = demo_sub.add_parser("seed", help="Seed the SYNTHETIC demonstration dataset")
+    _common_db(p_seed)
+    p_seed.add_argument("--reset", action="store_true", help="delete existing spans/observations/allocations/reports first")
+    p_seed.add_argument("--windows", type=int, default=8)
+    p_seed.add_argument("--window-minutes", type=int, default=5)
+    p_seed.add_argument("--seed", type=int, default=20261227)
+    p_seed.add_argument("--now", help="anchor time (ISO-8601); defaults to now")
+    p_seed.set_defaults(func=cmd_demo_seed)
+
+    p_status = sub.add_parser("status", help="Show storage status")
+    _common_db(p_status)
+    p_status.set_defaults(func=cmd_status)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

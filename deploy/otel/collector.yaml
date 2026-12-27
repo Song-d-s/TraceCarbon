@@ -1,0 +1,27 @@
+# OpenTelemetry Collector configuration for the TraceCarbon Compose demo.
+#
+# Receives OTLP from the instrumented demo service (gRPC 4317 / HTTP 4318) and forwards
+# traces to TraceCarbon's OTLP/HTTP receiver. The otlphttp exporter appends /v1/traces to
+# the endpoint, so "http://tracecarbon:8420" becomes "http://tracecarbon:8420/v1/traces".
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  otlphttp/tracecarbon:
+    endpoint: http://tracecarbon:8420
+    timeout: 5s
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/tracecarbon]

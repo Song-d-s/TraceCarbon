@@ -1,0 +1,33 @@
+{
+  "boundary": "EXAMPLE FIXTURE - one storefront checkout path for one hour, synthetic inputs",
+  "functional_unit": "checkout request",
+  "r_value": 1000,
+  "period_start": "2026-03-01T12:00:00Z",
+  "period_end": "2026-03-01T13:00:00Z",
+  "energy": {
+    "value": 0.5,
+    "unit": "kWh",
+    "source": "example fixture, not a real measurement",
+    "evidence_class": "synthetic",
+    "note": "Replace with your metered or allocated energy and label its class truthfully."
+  },
+  "carbon_intensity": {
+    "value": 200,
+    "unit": "gCO2e/kWh",
+    "source": "example fixture, not a real grid intensity",
+    "evidence_class": "synthetic",
+    "note": "Use a location- and time-specific value from a declared source."
+  },
+  "embodied": {
+    "value": 150,
+    "unit": "gCO2e",
+    "source": "example fixture, not a real LCA estimate",
+    "evidence_class": "synthetic",
+    "note": "Estimate hardware embodied emissions x time share x resource share."
+  },
+  "assumptions": [
+    "All numeric inputs in this file are illustrative fixtures, not measurements.",
+    "PUE is not applied; the example boundary excludes supporting infrastructure."
+  ],
+  "notes": "Complete example: O = 0.5 x 200 = 100 g; C = 100 + 150 = 250 g; SCI = 250 / 1000 = 0.25 gCO2e per checkout request."
+}

@@ -1,0 +1,168 @@
+# Technical Decisions (ADR log)
+
+Decisions are recorded at the time they were made. Status values: **Accepted**,
+**Superseded**, **Provisional**.
+
+---
+
+## ADR-001 — Position as an interoperability and provenance layer, not a new collector or estimator
+
+* **Status:** Accepted (2026-12-27)
+* **Context:** CodeCarbon, Kepler, PowerJoular, Scaphandre and Green Metrics Tool already
+  measure or estimate host, container or scenario energy. OpenTelemetry already carries
+  distributed traces. Building another hardware agent or another estimator would duplicate
+  mature tools and add a new unverifiable method.
+* **Decision:** TraceCarbon ingests telemetry (OTLP/HTTP) and measurement snapshots from
+  existing tools, correlates them by resource identity and time, allocates with a versioned
+  policy, and calculates SCI drafts from explicit inputs. Adapters import *formats*, never
+  upstream code.
+* **Consequences:** Value depends on adapter coverage and on spans carrying identity
+  attributes. Coverage is honest about what is available versus `planned`.
+
+## ADR-002 — Python 3.11+ core with FastAPI and SQLite
+
+* **Status:** Accepted
+* **Context:** The team wanted one language for CLI, API, adapters and tests, low
+  operational overhead, and a local-first default.
+* **Decision:** A `tracecarbon` Python package with Pydantic v2 schemas, FastAPI HTTP API,
+  and a single SQLite file with numbered migrations and WAL mode.
+* **Consequences:** No external database is required for evaluation or small deployments.
+  SQLite concurrency is adequate for single-operator or small-team use; very large ingest
+  volumes would need a future storage backend behind the `Database` interface.
+
+## ADR-003 — Use official `opentelemetry-proto` for OTLP decoding
+
+* **Status:** Accepted
+* **Context:** OTLP protobuf and JSON must be accepted from real SDKs and Collectors;
+  hand-rolled protobuf parsing is error-prone, especially for `AnyValue` and JSON field
+  names.
+* **Decision:** Depend on `opentelemetry-proto` (proto v1.12.0 checked) and
+  `protobuf`. Normalise OTLP/HTTP JSON hex trace/span IDs to bytes before `json_format`
+  parsing. Protobuf is the default response for protobuf requests; JSON for JSON requests.
+* **Consequences:** A small binary dependency, but real protocol compatibility and
+  reproducible tests using generated OTLP messages.
+
+## ADR-004 — Five strictly separated data categories
+
+* **Status:** Accepted
+* **Context:** Emission numbers are easily conflated across raw measurements, normalized
+  values, modelled estimates, allocations and derived intensity metrics.
+* **Decision:** Separate `observations` (raw + normalized value, with evidence class),
+  `spans`, `allocations` (always `evidence_class="allocated"`), and `sci_reports`
+  (derived, never an observation). Correlation is computed on demand and not stored as
+  evidence.
+* **Consequences:** No API or UI surface can show an allocated share as measured. The
+  schemas forbid an `evidence_class` that contradicts `method` and `direct_measurement`.
+
+## ADR-005 — Evidence-class derivation is rule-based, not caller-chosen
+
+* **Status:** Accepted
+* **Decision:** `synthetic_fixture` ⇒ `synthetic`. Direct measurement with
+  `measured_platform_telemetry` or `measured_hardware_counter` ⇒ `measured`. Everything
+  else (including `modeled_estimate`) ⇒ `estimated`. A caller-supplied class that
+  contradicts the rule is rejected.
+* **Consequences:** CodeCarbon is always imported as `estimated`; Kepler/PowerJoular
+  snapshots as `measured` with limitations; demo data always `synthetic`.
+
+## ADR-006 — Strongest-identity correlation with conflict refusal
+
+* **Status:** Accepted
+* **Basis:** Span-to-resource matching by container ID/pod/host/service and time overlap.
+* **Decision:** Rank bases `container_id (5) > pod_name (4) > host_id/host_name (3) >
+  service_name (1)`. Only the strongest matching tier is considered. A conflict on the
+  same tier refuses the match. Container/pod-scoped observations never match spans without
+  container/pod identity. A host-scoped observation never falls back to service name.
+  Overlapping windows from the same source and measurement type at the winning tier yield
+  `ambiguous`, not an arbitrary pick.
+* **Consequences:** Fewer matches than a permissive heuristic, but no silent
+  misattribution. `unmatched` and `ambiguous` counts are exposed as first-class results.
+
+## ADR-007 — Allocation policy `concurrent-equal-share/v1`
+
+* **Status:** Accepted
+* **Prior art:** Spanergy (arXiv:2607.24902, CCGrid 2026) describes equal-share
+  allocation of power over concurrent, right-open span slices with a conservation ratio.
+* **Decision:** Treat observation energy as uniform in time; sweep half-open intervals
+  at every span boundary; divide each slice equally among eligible spans active in that
+  slice; record slices without eligible spans as `unattributed`; never reassign.
+  Stronger identity tiers take precedence; when a span could be served by both container
+  and host observations, container wins. Overlapping windows for the same target are
+  skipped. Quality is capped at `medium`. The run stores matched energy, allocated total,
+  unattributed total and conservation ratio.
+* **Consequences:** Conservation holds by construction (`allocated + unattributed =
+  matched observation energy`). Equal share is a policy, not a physical claim, and is
+  stated in every record's assumptions and limitations. Any behavioural change requires a
+  new policy id.
+
+## ADR-008 — SCI engine refuses incomplete inputs
+
+* **Status:** Accepted
+* **Context:** Most calculators accept missing `M` or `I` as zero. That produces a
+  confident-looking number that is not the specified SCI.
+* **Decision:** Require E, I and M. If any is missing, return `status="incomplete"`,
+  `missing_inputs`, and `result=null`. Convert units explicitly (J/Wh/kWh, g/kg, intensity
+  variants). Add evidence-class warnings (synthetic/estimated/allocated/non-measured) and
+  explicit-zero warnings. Emit steps, a deterministic SHA-256 over canonical report
+  content, assumptions, limitations and a non-certification disclaimer.
+* **Consequences:** The engine is not an “emissions estimator”: it will refuse rather than
+  guess. SCI evaluation is deliberately narrow and auditable.
+
+## ADR-009 — Local-first security posture: allow-lists, localhost, no accounts
+
+* **Status:** Accepted
+* **Context:** Telemetry may contain personal or secret data; an alpha tool should not
+  pretend to be a multi-tenant identity system.
+* **Decision:** Default bind `127.0.0.1`, no auth, no outbound network calls, store only
+  allow-listed span and resource attributes (sensitive key patterns always dropped, values
+  truncated to 512 chars), cap import size at 25 MB in the API (`TRACECARBON_MAX_IMPORT_BYTES`
+  documents the intent; the API constant is enforced in `api/app.py`), cap list pages at
+  200, set hardening headers, keep CORS closed. Document plainly that exposure beyond
+  localhost needs a proxy.
+* **Consequences:** Safe default for a developer workstation; not a hosted multi-tenant
+  service. `README`/`SECURITY.md` say so.
+
+## ADR-010 — Synthetic demo with explicit, enforced labelling
+
+* **Status:** Accepted
+* **Decision:** `tracecarbon demo seed` writes deterministic spans with resource attribute
+  `demo.data="synthetic"` and observations from the `synthetic.fixture` adapter
+  (`evidence_class="synthetic"`). Seeding over existing spans without `--reset` is
+  refused. The overview exposes `synthetic_data_present` and `synthetic_notice`; the web
+  UI shows a persistent banner whenever any synthetic observation exists.
+* **Consequences:** The product can be evaluated and screenshotted without hardware or
+  network. Synthetic fixtures can never be mistaken for real measurements in the ledger.
+
+## ADR-011 — React + TypeScript + Vite web UI served by FastAPI
+
+* **Status:** Accepted
+* **Context:** The UI needs to be a real application (filters, pagination, forms, charts)
+  that ships locally without a separate Node server.
+* **Decision:** Build `apps/web` with React 19, TypeScript and Vite, with no heavy UI
+  component library. A small typed API client talks to `/api/v1/*`; the production bundle
+  is written to `apps/web/dist` and mounted by `tracecarbon serve` when present. Styling is
+  hand-written CSS with design tokens derived from the `ui-ux-pro-max` recommendation,
+  reshaped into a calm “evidence ledger” identity.
+* **Consequences:** A Node toolchain is needed only for development. The served app is a
+  static bundle with no telemetry or external fonts required at runtime.
+
+## ADR-012 — SCI for OpenTelemetry conventions are not adopted yet
+
+* **Status:** Provisional (2026-12-27)
+* **Context:** The GSF `sci-otel` project is Pre-Draft; only Topic 1 has a consensus
+  candidate. Attribute names may change before ratification.
+* **Decision:** Do not emit or depend on draft `sci.*` attributes. Use stable OTel
+  semantic conventions for identity and a versioned internal schema. Revisit when the
+  specification stabilises.
+* **Consequences:** No false claim of SCI-for-OTel conformance. Adapters and the
+  `ResourceIdentity` mapping isolate the change when stable conventions arrive.
+
+## ADR-013 — Docker Compose for local stack, daemon not required for development
+
+* **Status:** Accepted
+* **Context:** Docker CLI was available during development, but the daemon was not
+  running, so container builds could not be executed locally.
+* **Decision:** Provide a `Dockerfile`, `docker-compose.yml`, OTel Collector example and
+  CI jobs that run `docker build` and `docker compose config`. Document local validation
+  honestly; do not claim a container run that did not occur.
+* **Consequences:** CI is the first place the image is actually built, unless a developer
+  has Docker running locally.
