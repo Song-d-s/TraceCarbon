@@ -19,7 +19,9 @@ def _req(**overrides):
         period_start="2026-03-01T00:00:00Z",
         period_end="2026-03-02T00:00:00Z",
         energy=SCIInputValue(value=10.0, unit="kWh", source="fixture", evidence_class="measured"),
-        carbon_intensity=SCIInputValue(value=200.0, unit="gCO2e/kWh", source="fixture", evidence_class="measured"),
+        carbon_intensity=SCIInputValue(
+            value=200.0, unit="gCO2e/kWh", source="fixture", evidence_class="measured"
+        ),
         embodied=SCIInputValue(value=1000.0, unit="gCO2e", source="fixture", evidence_class="measured"),
     )
     base.update(overrides)
@@ -55,7 +57,9 @@ def test_units_are_normalised_before_calculation():
     report = calculate_sci(
         _req(
             energy=SCIInputValue(value=36_000_000.0, unit="J", source="fixture", evidence_class="measured"),
-            carbon_intensity=SCIInputValue(value=0.2, unit="kgCO2e/kWh", source="fixture", evidence_class="measured"),
+            carbon_intensity=SCIInputValue(
+                value=0.2, unit="kgCO2e/kWh", source="fixture", evidence_class="measured"
+            ),
             embodied=SCIInputValue(value=1.0, unit="kgCO2e", source="fixture", evidence_class="measured"),
             r_value=200.0,
         )
@@ -120,7 +124,9 @@ def test_warnings_are_emitted_for_non_measured_inputs():
     report = calculate_sci(
         _req(
             energy=SCIInputValue(value=10, unit="kWh", source="fixture", evidence_class="allocated"),
-            carbon_intensity=SCIInputValue(value=200, unit="gCO2e/kWh", source="fixture", evidence_class="estimated"),
+            carbon_intensity=SCIInputValue(
+                value=200, unit="gCO2e/kWh", source="fixture", evidence_class="estimated"
+            ),
             embodied=SCIInputValue(value=1000, unit="gCO2e", source="fixture", evidence_class="synthetic"),
         )
     )
@@ -136,7 +142,9 @@ def test_zero_embodied_and_zero_intensity_emit_warnings():
     report = calculate_sci(
         _req(
             energy=SCIInputValue(value=0, unit="kWh", source="fixture", evidence_class="measured"),
-            carbon_intensity=SCIInputValue(value=0, unit="gCO2e/kWh", source="fixture", evidence_class="measured"),
+            carbon_intensity=SCIInputValue(
+                value=0, unit="gCO2e/kWh", source="fixture", evidence_class="measured"
+            ),
             embodied=SCIInputValue(value=0, unit="gCO2e", source="fixture", evidence_class="measured"),
         )
     )
@@ -159,7 +167,13 @@ def test_report_hash_is_deterministic_and_content_sensitive():
 
 
 def test_embodied_only_values_do_not_produce_partial_sci():
-    report = calculate_sci(_req(energy=None, carbon_intensity=None, embodied=SCIInputValue(value=5, unit="gCO2e", source="x", evidence_class="estimated")))
+    report = calculate_sci(
+        _req(
+            energy=None,
+            carbon_intensity=None,
+            embodied=SCIInputValue(value=5, unit="gCO2e", source="x", evidence_class="estimated"),
+        )
+    )
     assert report.status == "incomplete"
     assert report.embodied_emissions_g == pytest.approx(5.0)
     assert report.operational_emissions_g is None

@@ -67,6 +67,8 @@ function ObservationDetail({ id, onClose }: { id: string; onClose: () => void })
 
   const isSynthetic = obs.evidence_class === 'synthetic';
   const identityEntries = Object.entries(obs.target).filter(([, value]) => value !== null && value !== undefined && value !== '');
+  const coverage = obs.coverage;
+  const correlation = obs.correlation;
 
   return (
     <section className="panel detail-drawer" aria-label="Observation detail">
@@ -98,6 +100,121 @@ function ObservationDetail({ id, onClose }: { id: string; onClose: () => void })
             This observation was generated for demonstration. It is not a measurement of any real system and must not be
             used in a real disclosure.
           </Notice>
+        )}
+
+        {(coverage || correlation) && (
+          <div className="detail-grid">
+            {coverage && (
+              <div>
+                <h3 className="subhead">Coverage · same source, type and target</h3>
+                {coverage.missing_intervals_total === 0 ? (
+                  <Notice tone="ok" tag="No internal gaps">
+                    Every stored window of this series is covered between{' '}
+                    <span className="mono">{formatDateTime(coverage.series_start, true)}</span> and{' '}
+                    <span className="mono">{formatDateTime(coverage.series_end, true)}</span>.
+                  </Notice>
+                ) : (
+                  <Notice
+                    tone="warn"
+                    tag={`${coverage.missing_intervals_total} missing interval${coverage.missing_intervals_total === 1 ? '' : 's'}`}
+                  >
+                    {fmtNumber(coverage.missing_seconds, 1)} s between stored windows of this series have no observation.
+                  </Notice>
+                )}
+                <div className="facts" style={{ marginTop: 10 }}>
+                  <div className="fact">
+                    <div className="fact-label">Series windows</div>
+                    <div className="fact-value num">{coverage.series_observations}</div>
+                  </div>
+                  <div className="fact">
+                    <div className="fact-label">Covered</div>
+                    <div className="fact-value num">{fmtNumber(coverage.covered_seconds, 1)} s</div>
+                  </div>
+                  <div className="fact">
+                    <div className="fact-label">Missing between windows</div>
+                    <div className="fact-value num">{fmtNumber(coverage.missing_seconds, 1)} s</div>
+                  </div>
+                  <div className="fact">
+                    <div className="fact-label">Coverage ratio</div>
+                    <div className="fact-value num">{(coverage.coverage_ratio * 100).toFixed(1)}%</div>
+                  </div>
+                </div>
+                {coverage.missing_intervals.length > 0 && (
+                  <ul className="bullet-list is-warn" style={{ marginTop: 10 }} aria-label="Missing intervals">
+                    {coverage.missing_intervals.slice(0, 5).map((gap) => (
+                      <li key={`${gap.start}-${gap.end}`}>
+                        <span className="mono" style={{ fontSize: 12 }}>
+                          {formatDateTime(gap.start, true)} → {formatDateTime(gap.end, true)}
+                        </span>{' '}
+                        · {fmtNumber(gap.duration_seconds, 1)} s uncovered
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(coverage.missing_intervals_truncated || coverage.missing_intervals.length > 5) && (
+                  <p className="field-hint" style={{ marginTop: 6 }}>
+                    Showing 5 of {coverage.missing_intervals_total} missing intervals.
+                  </p>
+                )}
+                <p className="field-hint" style={{ marginTop: 8 }}>
+                  {coverage.note}
+                </p>
+              </div>
+            )}
+
+            {correlation && (
+              <div>
+                <h3 className="subhead">Correlated traces · derived on demand</h3>
+                {correlation.traces_total === 0 ? (
+                  <p className="field-hint">
+                    No stored trace currently correlates with this observation under the correlation rules (strongest
+                    shared identity tier, half-open time overlap, no competing observation).
+                  </p>
+                ) : (
+                  <>
+                    <p className="field-hint" style={{ marginBottom: 8 }}>
+                      <span className="num">{correlation.correlated_spans}</span> span
+                      {correlation.correlated_spans === 1 ? '' : 's'} in{' '}
+                      <span className="num">{correlation.traces_total}</span> trace
+                      {correlation.traces_total === 1 ? '' : 's'} correlate with this observation
+                      {correlation.ambiguous_spans > 0
+                        ? `; ${correlation.ambiguous_spans} more span${correlation.ambiguous_spans === 1 ? ' is' : 's are'} ambiguous with it as a candidate`
+                        : ''}
+                      .
+                    </p>
+                    <ul className="list-reset" aria-label="Correlated traces">
+                      {correlation.traces.slice(0, 8).map((trace) => (
+                        <li
+                          key={trace.trace_id}
+                          style={{ padding: '7px 0', borderBottom: '1px solid var(--line)' }}
+                        >
+                          <a
+                            className="cell-main"
+                            href={hrefFor(`/traces/${encodeURIComponent(trace.trace_id)}`)}
+                          >
+                            {trace.root_name}
+                          </a>
+                          <span className="cell-sub">
+                            {trace.root_service} · {formatDateTime(trace.start_time, true)} · {trace.span_count} spans ·{' '}
+                            {trace.correlated_spans} correlated
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {correlation.traces_total > Math.min(correlation.traces.length, 8) && (
+                      <p className="field-hint" style={{ marginTop: 6 }}>
+                        Showing the {Math.min(correlation.traces.length, 8)} most recent of {correlation.traces_total}
+                        {correlation.traces_truncated ? ' (the API returns up to 20 per observation)' : ''}.
+                      </p>
+                    )}
+                  </>
+                )}
+                <p className="field-hint" style={{ marginTop: 8 }}>
+                  {correlation.note}
+                </p>
+              </div>
+            )}
+          </div>
         )}
 
         <div className="detail-grid">
@@ -510,8 +627,8 @@ export function MeasurementsPage() {
 
       {!selectedId && data && data.measurements.length > 0 && (
         <p className="field-hint" style={{ marginTop: 12 }}>
-          Select an observation to see its provenance, target identity, quality warnings, source reference and derived
-          scalar. {data.measurements.length > 0 ? `Showing ${data.measurements.length} of ${data.total} on this page.` : ''}
+          Select an observation to see its provenance, target identity, quality warnings, source reference, series
+          coverage gaps and correlated traces. {data.measurements.length > 0 ? `Showing ${data.measurements.length} of ${data.total} on this page.` : ''}
         </p>
       )}
     </>

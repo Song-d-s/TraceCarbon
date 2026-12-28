@@ -120,7 +120,9 @@ class RedactionPolicy:
 
     def clean_value(self, value: Any) -> Any:
         if isinstance(value, str):
-            return value if len(value) <= MAX_ATTRIBUTE_STRING else value[:MAX_ATTRIBUTE_STRING] + "…[truncated]"
+            return (
+                value if len(value) <= MAX_ATTRIBUTE_STRING else value[:MAX_ATTRIBUTE_STRING] + "…[truncated]"
+            )
         if isinstance(value, (int, float, bool)) or value is None:
             return value
         text = json.dumps(value, default=str, sort_keys=True)
@@ -240,7 +242,9 @@ def _request_to_spans(request: ExportTraceServiceRequest, policy: RedactionPolic
             scope = scope_spans.scope
             for span in scope_spans.spans:
                 records.append(
-                    _convert_span(span, identity, resource_attrs, service_name, scope.name, scope.version, policy, now)
+                    _convert_span(
+                        span, identity, resource_attrs, service_name, scope.name, scope.version, policy, now
+                    )
                 )
     return records
 

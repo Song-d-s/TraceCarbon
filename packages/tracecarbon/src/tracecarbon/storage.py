@@ -255,7 +255,9 @@ class Database:
             clauses.append("start_time < ?")
             params.append(_iso(end))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = self.conn.execute(f"SELECT * FROM spans {where} ORDER BY start_time, span_id", params).fetchall()
+        rows = self.conn.execute(
+            f"SELECT * FROM spans {where} ORDER BY start_time, span_id", params
+        ).fetchall()
         return [self._row_to_span(r) for r in rows]
 
     def trace_spans(self, trace_id: str) -> list[SpanRecord]:
@@ -327,7 +329,9 @@ class Database:
             clauses.append("period_start < ?")
             params.append(_iso(end))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = self.conn.execute(f"SELECT payload FROM observations {where} ORDER BY period_start, observation_id", params)
+        rows = self.conn.execute(
+            f"SELECT payload FROM observations {where} ORDER BY period_start, observation_id", params
+        )
         return [self._row_to_obs(r) for r in rows.fetchall()]
 
     def query_observations(
@@ -356,7 +360,9 @@ class Database:
             clauses.append("evidence_class = ?")
             params.append(evidence_class)
         if host:
-            clauses.append("(json_extract(target, '$.host_name') = ? OR json_extract(target, '$.host_id') = ?)")
+            clauses.append(
+                "(json_extract(target, '$.host_name') = ? OR json_extract(target, '$.host_id') = ?)"
+            )
             params.extend([host, host])
         if container_id:
             clauses.append("json_extract(target, '$.container_id') = ?")
@@ -458,7 +464,13 @@ class Database:
     ) -> tuple[list[AllocationRecord], int]:
         clauses: list[str] = []
         params: list[Any] = []
-        for col, val in (("trace_id", trace_id), ("span_id", span_id), ("service_name", service), ("run_id", run_id), ("policy", policy)):
+        for col, val in (
+            ("trace_id", trace_id),
+            ("span_id", span_id),
+            ("service_name", service),
+            ("run_id", run_id),
+            ("policy", policy),
+        ):
             if val:
                 clauses.append(f"{col} = ?")
                 params.append(val)
@@ -490,7 +502,11 @@ class Database:
             "FROM allocations GROUP BY service_name"
         ).fetchall()
         return {
-            r["service_name"]: {"allocations": float(r["c"]), "spans": float(r["spans"]), "joules": float(r["j"] or 0.0)}
+            r["service_name"]: {
+                "allocations": float(r["c"]),
+                "spans": float(r["spans"]),
+                "joules": float(r["j"] or 0.0),
+            }
             for r in rows
         }
 
@@ -517,5 +533,7 @@ class Database:
         return [SCIReport.model_validate_json(r["payload"]) for r in rows], total
 
     def get_sci_report(self, report_id: str) -> SCIReport | None:
-        row = self.conn.execute("SELECT payload FROM sci_reports WHERE report_id = ?", (report_id,)).fetchone()
+        row = self.conn.execute(
+            "SELECT payload FROM sci_reports WHERE report_id = ?", (report_id,)
+        ).fetchone()
         return SCIReport.model_validate_json(row["payload"]) if row else None

@@ -1,7 +1,7 @@
 # Project Status
 
-Snapshot date: **2026-12-27**. Version: **0.1.0 (alpha)**. No git commit existed while the
-work was done; the repository is initialised and committed at the end of the build.
+Snapshot date: **2026-12-28**. Version: **0.1.0 (alpha)**. The repository is committed
+locally on branch `main`; there is no remote yet, so nothing has been pushed.
 
 This document records what was **actually executed** in the build environment, what was
 only written or statically reviewed, and what remains open. Counts and command outputs
@@ -23,13 +23,13 @@ below are copied from real runs, not projections.
 | Phase | Status | What was done | Evidence / caveat |
 |---|---|---|---|
 | 0 — Environment and skills | Done | Inspected the runtime, skill catalogue and existing files; recorded findings in [SKILLS_AND_TOOLING.md](SKILLS_AND_TOOLING.md) | Only `ui-ux-pro-max` and `no-ai-design-slop` skill files were present to read; other catalogue skills were not on disk and are recorded honestly |
-| 1 — Research and product validation | Done | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy; competitor and differentiation docs; proceed decision | [RESEARCH.md](RESEARCH.md), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). Some upstream doc URLs returned 404; raw GitHub files were used and noted there |
+| 1 — Research and product validation | Done (with caveat) | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy / Perf Sentinel; cloud provider carbon interfaces; licence, upstream activity, demand and proceed decision | [RESEARCH.md](RESEARCH.md) (incl. §6 addendum), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). **Caveat:** demand validation is indirect only — no user interviews or usage data; see RESEARCH.md §6.4 |
 | 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policy, incomplete-SCI refusal, 13 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, `concurrent-equal-share/v1` allocation with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
-| 4 — End-to-end integration | Done (local process path) | SQLite storage with migration v1, four working adapters + synthetic generator + three honestly listed planned adapters, import API/CLI, OTLP receiver, instrumented demo service, Collector config, Compose stack, one-shot feeder, served web UI | The complete pipeline was run as **local processes**. Container build/Compose were **not** run (see §5) |
-| 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed; 22 screenshots in `docs/screenshots/` |
-| 6 — Hardening | Done | Threat model, CSP middleware, import size cap, attribute allow-lists and sensitive-key dropping, request-scoped DB access, CSP and import-cap tests, input validation, error paths, UI accessibility test | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json` |
-| 7 — OSS release preparation | Mostly done | README, LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, issue/PR templates, Dependabot, CI and release workflows, `.env.example`, clean-wheel install check | **Not verified:** GitHub Actions have not run on GitHub (repository not pushed), and the Docker job (`docker build`) was not run locally. See §6 |
+| 4 — End-to-end integration | Done (local process path) | SQLite storage with migration v1, four working adapters + synthetic generator + three honestly listed planned adapters, import API/CLI, OTLP receiver, instrumented demo service, Collector config, Compose stack, one-shot feeder, served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline was run as **local processes**. Container build/Compose were **not** run (see §5) |
+| 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed; 22 screenshots in `docs/screenshots/` |
+| 6 — Hardening | Done | Threat model, CSP middleware, import size cap, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and import-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows |
+| 7 — OSS release preparation | Mostly done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot, CI (lint, format check, Python matrix, web, Trivy image scan, dependency review) and release workflows, `.env.example`, clean-wheel install check | **Not verified:** GitHub Actions have not run on GitHub (repository not pushed), and the Docker jobs (`docker build`, Trivy scan) were not run locally. See §6 |
 
 ## 3. Commands actually run (final pass)
 
@@ -37,12 +37,13 @@ below are copied from real runs, not projections.
 
 | Command | Result |
 |---|---|
-| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **139 passed**, 1 warning, **94.81 %** coverage (threshold 75 %) |
-| `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the narrower `ruff check packages tests` |
+| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **145 passed**, 1 warning, **94.98 %** coverage (threshold 75 %) |
+| `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the same paths |
+| `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`37 files already formatted`). Enforced in CI |
 | `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 21 source files` |
 | `python -m pip_audit --skip-editable` | `No known vulnerabilities found`. Note: the first run flagged the venv's bundled `setuptools 65.5.0` (a pre-existing toolchain package, not a project dependency); after upgrading `setuptools` in the local venv the audit was clean |
-| `python -m pip wheel . --no-deps` | Built `tracecarbon-0.1.0-py3-none-any.whl` (76 KB); wheel contains every package module (core, adapters, API, CLI, demo) |
-| Clean-install check | Installed the wheel with `[api,demo]` extras into a **fresh venv** under the temp directory. `tracecarbon --version` (0.1.0), `demo seed`, `import kepler-prometheus`, `serve` and `GET /api/v1/health` (`status: ok`, 889 spans, 5 observations) all worked |
+| `python -m pip wheel . --no-deps` | Built `tracecarbon-0.1.0-py3-none-any.whl` (79 KB); wheel contains every package module (core, adapters, API, CLI, demo) |
+| Clean-install check | Installed the wheel with `[api,demo]` extras into a **fresh venv** under the temp directory. `tracecarbon --version` (0.1.0), `demo seed`, `import kepler-prometheus`, `serve` and `GET /api/v1/health` (`status: ok`, 5,602 spans, 10 observations) all worked |
 
 The single pytest warning is the upstream Starlette/httpx deprecation notice for
 `TestClient`; it is not from TraceCarbon code.
@@ -61,16 +62,19 @@ Commands run in `apps/web` after the last source edit:
 | `npm run test:e2e` | Passed against a seeded server on `127.0.0.1:8420` using Microsoft Edge (Playwright + axe): *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* |
 
 The e2e run regenerated all 22 screenshots in `docs/screenshots/` (11 desktop + 11
-mobile, including the selected span, measurement detail, SCI incomplete/result states and
-Integrations). It was run after reseeding `data/ui-check.db` with the default synthetic
-demo, so the SCI history contains only the reports created during that run.
+mobile, including the selected span, measurement detail with coverage gaps and correlated
+trace links, SCI incomplete/result states and Integrations). It was run after reseeding
+`data/ui-check.db` with the default synthetic demo, so the SCI history contains only the
+reports created during that run.
 
 What the e2e script exercises: loading all seven routes at desktop and mobile widths;
 filtering/searching traces; selecting a span to reveal its correlation and allocation;
 running the allocation policy; opening a measurement detail; submitting an incomplete SCI
 request (expects no result and listed missing inputs) and a complete one (expects a
 stored report); checking the synthetic banner; failing on console/page errors, unlabelled
-controls, or serious/critical axe violations.
+controls, or serious/critical axe violations. Vitest covers the measurement detail's
+coverage-gap notice, coverage ratio and correlated-trace link, as well as the API client
+and formatting helpers.
 
 ### End-to-end local run of the demo service and feeder
 
@@ -111,15 +115,15 @@ e2e run, so the shipped demo database does not contain the feeder's live rows.
 | Area | Where | What it covers |
 |---|---|---|
 | Units, schemas, evidence classes | `tests/` | Unit conversion factors, evidence-class derivation matrix, schema validation, request/response models |
-| OTLP decoding and redaction | `tests/` | Protobuf and JSON OTLP traces, hex ID normalisation, allow-list and sensitive-key dropping, truncation, malformed input |
+| OTLP decoding and redaction | `tests/` | Protobuf and JSON OTLP traces, hex ID normalisation, allow-list and sensitive-key dropping, configurable literal redaction patterns and extra span allow-list keys via environment, truncation, malformed input |
 | Correlation | `tests/` | Tier precedence, strict container scoping, host-conflict refusal, ambiguous and unmatched cases |
 | Allocation | `tests/` | Half-open windows, uniform power, equal share, overlapping-window skip, stronger-tier precedence, conservation identity, quality cap, determinism, recomputation |
 | SCI | `tests/` | Formula, unit normalisation, incomplete inputs with no result, evidence warnings, report hash, Markdown export, API validation |
-| Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database |
-| Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV, Kepler Prometheus deltas and zone selection, generic JSON, synthetic fixture, planned adapters rejected |
-| API | `tests/test_api.py` | All `/api/v1/*` routes, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, OTLP endpoint |
+| Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database, series coverage gaps (merging half-open windows, truncation), correlated-trace projection |
+| Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV, Kepler Prometheus deltas and zone selection, generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id |
+| API | `tests/test_api.py` | All `/api/v1/*` routes incl. single-allocation lookup, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, OTLP endpoint, measurement detail coverage/correlation |
 | CLI | `tests/test_cli.py` | Seed, import (file and stdin), `TRACECARBON_MAX_IMPORT_BYTES` enforcement (exit 2), correlate, allocate, SCI, status, serve |
-| Web unit tests | `apps/web` (Vitest) | Formatting helpers, API client, component behaviour |
+| Web unit tests | `apps/web` (Vitest) | Formatting helpers, API client, component behaviour, coverage-gap notice and correlated-trace link |
 | UI e2e | `apps/web/e2e/ui-check.mjs` | Routes, interactions, synthetic labels, console errors, axe accessibility at desktop and mobile widths |
 
 All fixtures are deterministic and synthetic; no test touches live hardware, a grid API
@@ -138,9 +142,10 @@ or the network.
   (endpoint without `/v1/traces`, appended by the exporter) but no Collector binary was
   available to run it. The demo service sent OTLP/HTTP directly to TraceCarbon's
   `/v1/traces` receiver instead — the same endpoint the Collector forwards to.
-* **GitHub Actions.** The repository was local only and not pushed, so `ci.yml` and
-  `release.yml` have not run on GitHub. Every command in the CI Python/web jobs was run
-  locally (see §3); the Docker job was not.
+* **GitHub Actions.** The repository has no remote and has not been pushed, so `ci.yml`
+  and `release.yml` have not run on GitHub. Every command in the CI Python/web jobs was run
+  locally (see §3); the Docker job, including the Trivy container image scan, was not
+  (Trivy is also not installed locally).
 * **Clean `git clone` path.** There is no remote to clone from. Instead the built wheel
   was installed into a fresh virtualenv (§3), which proves the package is self-contained;
   the web UI requires `npm ci && npm run build` as documented.
@@ -165,10 +170,12 @@ or the network.
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 139 Python, 14 Vitest, e2e passed |
-| Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md) |
+| Unit, integration, UI tests pass | Met | 145 Python, 14 Vitest, e2e passed |
+| Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
+| Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
+| Dependency and container image scanning configured in CI | Met (configured, not executed) | `pip-audit`, `npm audit` and dependency review run locally/configured; Trivy image scan is in `ci.yml` but has not run (Docker/GitHub unavailable) |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | **Not verified** | Workflows written; commands run locally; GitHub not run, Docker job not run |
+| CI passes on a clean checkout | **Not verified** | Workflows written; commands run locally; GitHub not run, Docker job and Trivy scan not run |
 
 ## 7. Known limitations and open risks
 
@@ -201,18 +208,30 @@ or the network.
     are serialised by SQLite and WAL settings.
 11. **Windows console encoding.** Some UTF-8 symbols can render oddly in legacy PowerShell
     consoles; files themselves are UTF-8.
+12. **Coverage gaps are bounded by what is stored.** `coverage` on a measurement detail only
+    reports missing intervals *between* stored windows of the same source, type and exact
+    target. Nothing is claimed before the first or after the last stored window, so "no
+    internal gaps" is not proof that energy was zero or that collection was complete.
+13. **No automatic retention or deletion.** There is no prune/expiry job or delete API;
+    operators delete the SQLite database as documented in [SECURITY.md](SECURITY.md). Stored
+    rows are not retroactively redacted when redaction settings change.
+14. **Measurement-detail correlation is derived on read.** `correlation` lists spans that
+    match under the current stored data (up to 20 traces, with ambiguous candidates counted
+    separately). It is not stored evidence and changes as new spans or observations arrive.
 
 ## 8. Roadmap (based on validated gaps)
 
-* **Next (v0.1.x):** run the Docker build and Compose stack in CI or locally; add a
-  Scaphandre Prometheus adapter (scrape endpoint + text snapshot); add a Kepler HTTP
-  snapshot fetcher; expand e2e coverage to Firefox/Chromium via Playwright's own browsers.
-* **Then (v0.2):** pluggable allocation policies (e.g. CPU-time weighted share) behind the
+* **Now (v0.1.x):** run the Docker build, Trivy scan and Compose stack on a real daemon; run
+  the CI workflow on a pushed repository; add a Scaphandre Prometheus adapter and a Kepler
+  HTTP snapshot fetcher; broaden browser checks to Firefox/Chromium via Playwright's own
+  browsers.
+* **Next (v0.2):** pluggable allocation policies (e.g. CPU-time weighted share) behind the
   same conservation checks; multi-window allocation summaries per service; optional
-  token/auth for the API; CSV export of observations and allocations.
+  token/auth for the API; CSV export of observations and allocations; operator retention
+  tooling (prune by age).
 * **Later:** adopt GSF SCI-for-OTel conventions if and when they reach a stable status;
-  support Collector-side sampling/provenance notes; retention/compaction tooling for
-  large SQLite ledgers.
+  support Collector-side sampling/provenance notes; optional cloud-bill reconciliation
+  import kept separate from measurement evidence.
 
 ## 9. Next concrete task
 

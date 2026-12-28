@@ -7,6 +7,7 @@ the OpenTelemetry protocol path convention.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -21,7 +22,7 @@ from pydantic import BaseModel, field_validator
 
 from .. import SCHEMA_VERSION, __version__
 from ..adapters import AdapterError
-from ..otlp import OtlpParseError, RedactionPolicy, parse_otlp_request
+from ..otlp import DEFAULT_SPAN_ATTRIBUTE_ALLOWLIST, OtlpParseError, RedactionPolicy, parse_otlp_request
 from ..schemas import (
     MeasurementObservation,
     SCICalculationRequest,
@@ -37,6 +38,8 @@ from ..service import (
     list_services,
     list_traces,
     make_identity_options,
+    observation_correlation,
+    observation_coverage,
     overview,
     run_allocation,
     storage_status,
@@ -51,6 +54,11 @@ def _int_env(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def _list_env(name: str) -> list[str]:
+    raw = os.environ.get(name, "")
+    return [part.strip() for part in raw.split(",") if part.strip()]
 
 
 # Imported snapshots are text (CSV/JSON/Prometheus). 25 MB holds very large Prometheus
@@ -143,6 +151,8 @@ def create_app(
     *,
     web_dir: str | Path | None = None,
     store_all_attributes: bool | None = None,
+    extra_sensitive_patterns: list[str] | None = None,
+    extra_span_attributes: list[str] | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="TraceCarbon API",
@@ -152,8 +162,23 @@ def create_app(
     )
     app.state.db_path = db_path or os.environ.get("TRACECARBON_DB", "data/tracecarbon.db")
     if store_all_attributes is None:
-        store_all_attributes = os.environ.get("TRACECARBON_STORE_ALL_ATTRIBUTES", "").lower() in ("1", "true", "yes")
-    app.state.redaction = RedactionPolicy(store_all_attributes=store_all_attributes)
+        store_all_attributes = os.environ.get("TRACECARBON_STORE_ALL_ATTRIBUTES", "").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+    if extra_sensitive_patterns is None:
+        extra_sensitive_patterns = _list_env("TRACECARBON_REDACT_PATTERNS")
+    if extra_span_attributes is None:
+        extra_span_attributes = _list_env("TRACECARBON_EXTRA_SPAN_ATTRIBUTES")
+    # Extra redaction terms are matched as literal, case-insensitive key substrings (escaped),
+    # so an operator-supplied value can never become a pathological regular expression.
+    span_allowlist = DEFAULT_SPAN_ATTRIBUTE_ALLOWLIST | frozenset(k.lower() for k in extra_span_attributes)
+    app.state.redaction = RedactionPolicy(
+        allowlist=span_allowlist,
+        store_all_attributes=store_all_attributes,
+        extra_sensitive_patterns=[re.escape(p) for p in extra_sensitive_patterns],
+    )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     # Ensure the schema exists at startup so /health is meaningful immediately.
@@ -235,7 +260,9 @@ def create_app(
         )
         return {"traces": items, "total": total, "limit": limit, "offset": offset}
 
-    @app.get("/api/v1/traces/{trace_id}", tags=["traces"], summary="Trace detail with correlation and allocations")
+    @app.get(
+        "/api/v1/traces/{trace_id}", tags=["traces"], summary="Trace detail with correlation and allocations"
+    )
     def get_trace(db: DbDep, trace_id: str) -> dict[str, Any]:
         detail = trace_detail(db, trace_id)
         if detail is None:
@@ -247,8 +274,12 @@ def create_app(
     def get_measurements(
         db: DbDep,
         source: str | None = None,
-        measurement_type: Annotated[str | None, Query(pattern="^(energy|power|carbon_emissions|carbon_intensity)$")] = None,
-        evidence_class: Annotated[str | None, Query(pattern="^(measured|estimated|allocated|synthetic)$")] = None,
+        measurement_type: Annotated[
+            str | None, Query(pattern="^(energy|power|carbon_emissions|carbon_intensity)$")
+        ] = None,
+        evidence_class: Annotated[
+            str | None, Query(pattern="^(measured|estimated|allocated|synthetic)$")
+        ] = None,
         host: str | None = None,
         container_id: str | None = None,
         service: str | None = None,
@@ -281,18 +312,22 @@ def create_app(
         obs = db.get_observation(observation_id)
         if obs is None:
             raise HTTPException(status_code=404, detail=f"observation {observation_id!r} not found")
-        return _observation_detail(obs)
+        return _observation_detail(obs, db)
 
     # ------------------------------------------------------------------ correlation
-    @app.get("/api/v1/correlation/summary", tags=["correlation"], summary="Derived trace-to-measurement correlation summary")
-    def get_correlation_summary(
-        db: DbDep, window: WindowDep, service: str | None = None
-    ) -> dict[str, Any]:
+    @app.get(
+        "/api/v1/correlation/summary",
+        tags=["correlation"],
+        summary="Derived trace-to-measurement correlation summary",
+    )
+    def get_correlation_summary(db: DbDep, window: WindowDep, service: str | None = None) -> dict[str, Any]:
         start, end = window
         return correlation_summary(db, start=start, end=end, service=service or None)
 
     # ------------------------------------------------------------------ allocations
-    @app.post("/api/v1/allocations/run", tags=["allocations"], summary="Run the allocation policy and store results")
+    @app.post(
+        "/api/v1/allocations/run", tags=["allocations"], summary="Run the allocation policy and store results"
+    )
     def post_allocation_run(db: DbDep, body: AllocationRunRequest | None = None) -> dict[str, Any]:
         payload = body or AllocationRunRequest()
         if payload.window_start and payload.window_end and payload.window_end <= payload.window_start:
@@ -341,14 +376,28 @@ def create_app(
         runs = db.allocation_runs(limit=limit)
         return {"runs": [r.model_dump(mode="json") for r in runs], "total": len(runs)}
 
-    @app.get("/api/v1/allocations/summary", tags=["allocations"], summary="Allocated energy totals for a scope")
+    @app.get(
+        "/api/v1/allocations/summary", tags=["allocations"], summary="Allocated energy totals for a scope"
+    )
     def get_allocation_summary(
         db: DbDep, trace_id: str | None = None, service: str | None = None, span_id: str | None = None
     ) -> dict[str, Any]:
-        return allocation_summary(db, trace_id=trace_id or None, service=service or None, span_id=span_id or None)
+        return allocation_summary(
+            db, trace_id=trace_id or None, service=service or None, span_id=span_id or None
+        )
+
+    @app.get("/api/v1/allocations/{allocation_id}", tags=["allocations"], summary="One allocation record")
+    def get_allocation(db: DbDep, allocation_id: str) -> dict[str, Any]:
+        # Declared after the literal /run, /runs and /summary routes so those are matched first.
+        record = db.get_allocation(allocation_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"allocation {allocation_id!r} not found")
+        return record.model_dump(mode="json")
 
     # ------------------------------------------------------------------ scientific reports
-    @app.post("/api/v1/sci/calculate", tags=["sci"], summary="Calculate and store an SCI report", status_code=201)
+    @app.post(
+        "/api/v1/sci/calculate", tags=["sci"], summary="Calculate and store an SCI report", status_code=201
+    )
     def post_sci_calculate(db: DbDep, request: SCICalculationRequest) -> dict[str, Any]:
         report = create_sci_report(db, request)
         return report.model_dump(mode="json")
@@ -455,9 +504,7 @@ def create_app(
             db.insert_spans(spans)
         finally:
             db.close()
-        is_json = "json" in content_type.lower() or (
-            not content_type and body.lstrip()[:1] == b"{"
-        )
+        is_json = "json" in content_type.lower() or (not content_type and body.lstrip()[:1] == b"{")
         if is_json:
             return JSONResponse({"partialSuccess": {}})
         return Response(
@@ -474,9 +521,11 @@ def create_app(
     return app
 
 
-def _observation_detail(obs: MeasurementObservation) -> dict[str, Any]:
+def _observation_detail(obs: MeasurementObservation, db: Database) -> dict[str, Any]:
     payload = obs.model_dump(mode="json")
     payload["derived_scalar"] = _derive_scalar(obs)
+    payload["coverage"] = observation_coverage(obs, db.all_observations())
+    payload["correlation"] = observation_correlation(db, obs)
     return payload
 
 

@@ -94,12 +94,13 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 | GET | `/api/v1/traces` | Paginated trace summaries (filters: service, status, search, window) |
 | GET | `/api/v1/traces/{trace_id}` | Trace detail: spans, per-span correlation, allocations, conservation note |
 | GET | `/api/v1/measurements` | Paginated observations (filters: source, type, class, host, container, service, window) |
-| GET | `/api/v1/measurements/{observation_id}` | Observation detail plus the labelled derived scalar used by allocation |
+| GET | `/api/v1/measurements/{observation_id}` | Observation detail plus the labelled derived scalar used by allocation, series coverage gaps (`coverage`) and correlated traces (`correlation`, derived on demand) |
 | GET | `/api/v1/correlation/summary` | Derived correlation counts by service and basis |
 | POST | `/api/v1/allocations/run` | Run and store an allocation for a window |
 | GET | `/api/v1/allocations` | Paginated allocation records (filter by trace, span, service, run) |
 | GET | `/api/v1/allocations/runs` | Recent allocation runs |
 | GET | `/api/v1/allocations/summary` | Allocated totals for a trace/service/span scope |
+| GET | `/api/v1/allocations/{allocation_id}` | One stored allocation record (404 if unknown) |
 | POST | `/api/v1/sci/calculate` | Validate, calculate and store an SCI report (201) |
 | GET | `/api/v1/sci/reports` | Paginated stored reports |
 | GET | `/api/v1/sci/reports/{report_id}` | One report with steps, warnings, hash and disclaimer |

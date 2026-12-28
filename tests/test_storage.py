@@ -19,10 +19,16 @@ def test_migration_is_idempotent_and_reports_schema_version(tmp_path: Path):
     db.migrate()
     assert db.schema_version() == 1
     tables = {
-        r["name"]
-        for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        r["name"] for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
     }
-    assert {"spans", "observations", "allocation_runs", "allocations", "sci_reports", "schema_migrations"} <= tables
+    assert {
+        "spans",
+        "observations",
+        "allocation_runs",
+        "allocations",
+        "sci_reports",
+        "schema_migrations",
+    } <= tables
     assert db.conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
     db.close()
 
@@ -86,9 +92,7 @@ def test_allocations_replace_previous_records_for_same_observations(
 
 
 def test_query_allocations_filters_and_pagination(db: Database, make_observation, make_span, t0):
-    observations = [
-        make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
-    ]
+    observations = [make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))]
     spans = [
         make_span(span_id="a1", trace_id="t1", start=t0, end=t0 + timedelta(seconds=10)),
         make_span(span_id="a2", trace_id="t2", start=t0, end=t0 + timedelta(seconds=10)),
@@ -116,7 +120,9 @@ def test_sci_report_roundtrip_and_listing(db: Database):
         period_start="2026-03-01T00:00:00Z",
         period_end="2026-03-02T00:00:00Z",
         energy=SCIInputValue(value=1, unit="kWh", source="fixture", evidence_class="measured"),
-        carbon_intensity=SCIInputValue(value=100, unit="gCO2e/kWh", source="fixture", evidence_class="measured"),
+        carbon_intensity=SCIInputValue(
+            value=100, unit="gCO2e/kWh", source="fixture", evidence_class="measured"
+        ),
         embodied=None,
     )
     report = calculate_sci(request)

@@ -45,7 +45,15 @@ file-import endpoint accept untrusted input by nature and are written defensivel
 * **OTLP receiver accepts any well-formed span.** It does not verify the sender.
 * **SQLite file is unencrypted** at rest; protect it with filesystem permissions.
 * **Redaction is heuristic.** A key name that does not match the patterns and is on the
-  allow-list could still contain sensitive data; review your telemetry.
+  allow-list could still contain sensitive data; review your telemetry. Extra key
+  substrings can be redacted with `TRACECARBON_REDACT_PATTERNS` and extra span keys kept
+  with `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`.
+* **No automatic data retention or delete API.** The SQLite file grows until the operator
+  removes it; see *Data retention and deletion* in [docs/SECURITY.md](docs/SECURITY.md).
+* **Measurement agents need more privilege than TraceCarbon.** Kepler (eBPF DaemonSet),
+  Scaphandre and PowerJoular (powercap/RAPL, `/proc`) are separate programs with their own
+  permissions; see *Measurement agents: permissions and least privilege* in
+  [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Reporting a vulnerability
 

@@ -184,12 +184,16 @@ def cmd_sci_calculate(args: argparse.Namespace) -> int:
             return 2
         from .schemas import EvidenceClass, SCIInputValue
 
-        def input_value(value: float | None, unit: str, source: str | None, evidence: str) -> SCIInputValue | None:
+        def input_value(
+            value: float | None, unit: str, source: str | None, evidence: str
+        ) -> SCIInputValue | None:
             if value is None:
                 return None
             if not source:
                 raise SystemExit(f"error: --{unit.split('/')[0]}-source is required when a value is given")
-            return SCIInputValue(value=value, unit=unit, source=source, evidence_class=EvidenceClass(evidence))
+            return SCIInputValue(
+                value=value, unit=unit, source=source, evidence_class=EvidenceClass(evidence)
+            )
 
         period_start = _dt(args.period_start, "--period-start")
         period_end = _dt(args.period_end, "--period-end")
@@ -202,7 +206,9 @@ def cmd_sci_calculate(args: argparse.Namespace) -> int:
             period_start=period_start,
             period_end=period_end,
             energy=input_value(args.energy_kwh, "kWh", args.energy_source, args.energy_class),
-            carbon_intensity=input_value(args.intensity, "gCO2e/kWh", args.intensity_source, args.intensity_class),
+            carbon_intensity=input_value(
+                args.intensity, "gCO2e/kWh", args.intensity_source, args.intensity_class
+            ),
             embodied=input_value(args.embodied_g, "gCO2e", args.embodied_source, args.embodied_class),
             assumptions=args.assumption or [],
         )
@@ -273,7 +279,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def _common_db(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--db", default="data/tracecarbon.db", help="SQLite database path (default: data/tracecarbon.db)")
+    parser.add_argument(
+        "--db", default="data/tracecarbon.db", help="SQLite database path (default: data/tracecarbon.db)"
+    )
 
 
 def _identity_args(parser: argparse.ArgumentParser) -> None:
@@ -358,7 +366,9 @@ def build_parser() -> argparse.ArgumentParser:
     demo_sub = p_demo.add_subparsers(dest="demo_command", required=True)
     p_seed = demo_sub.add_parser("seed", help="Seed the SYNTHETIC demonstration dataset")
     _common_db(p_seed)
-    p_seed.add_argument("--reset", action="store_true", help="delete existing spans/observations/allocations/reports first")
+    p_seed.add_argument(
+        "--reset", action="store_true", help="delete existing spans/observations/allocations/reports first"
+    )
     p_seed.add_argument("--windows", type=int, default=8)
     p_seed.add_argument("--window-minutes", type=int, default=5)
     p_seed.add_argument("--seed", type=int, default=20261227)

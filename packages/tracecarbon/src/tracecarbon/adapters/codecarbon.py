@@ -51,7 +51,7 @@ INFO = register(
         ],
         required_permissions=["Read access to the CSV file only; no elevated permissions."],
         sample_command=(
-            "tracecarbon import codecarbon emissions.csv --host demo-host "
+            "tracecarbon import codecarbon-csv emissions.csv --host demo-host "
             "--container-id ctr-storefront-01 --service storefront"
         ),
         documentation_url="https://docs.codecarbon.io/latest/reference/output/",
@@ -98,9 +98,7 @@ def parse_codecarbon(text: str, options: ImportOptions) -> list[MeasurementObser
     has_energy_consumed = "energy_consumed" in reader.fieldnames
     component_columns = [c for c in ("cpu_energy", "gpu_energy", "ram_energy") if c in reader.fieldnames]
     if not has_energy_consumed and not component_columns:
-        raise AdapterError(
-            "CodeCarbon CSV has neither 'energy_consumed' nor cpu/gpu/ram_energy columns"
-        )
+        raise AdapterError("CodeCarbon CSV has neither 'energy_consumed' nor cpu/gpu/ram_energy columns")
 
     observations: list[MeasurementObservation] = []
     for row in reader:
@@ -129,7 +127,9 @@ def parse_codecarbon(text: str, options: ImportOptions) -> list[MeasurementObser
         if tracking_mode:
             notes.append(f"CodeCarbon tracking_mode={tracking_mode!r} defines the scope of this estimate.")
         if len(energy_columns) > 1:
-            notes.append("energy_consumed was absent; the value is the sum of cpu_energy + gpu_energy + ram_energy.")
+            notes.append(
+                "energy_consumed was absent; the value is the sum of cpu_energy + gpu_energy + ram_energy."
+            )
 
         hardware = {
             key: row.get(key)
@@ -154,7 +154,8 @@ def parse_codecarbon(text: str, options: ImportOptions) -> list[MeasurementObser
         observations.append(
             MeasurementObservation(
                 source=SOURCE,
-                source_version=(row.get("codecarbon_version") or options.source_version or "").strip() or None,
+                source_version=(row.get("codecarbon_version") or options.source_version or "").strip()
+                or None,
                 adapter=ADAPTER_ID,
                 measurement_type=MeasurementType.energy,
                 value=energy_kwh,

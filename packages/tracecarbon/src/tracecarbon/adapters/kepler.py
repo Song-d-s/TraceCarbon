@@ -59,7 +59,7 @@ INFO = register(
             "Kepler DaemonSet with its documented host /sys and /proc access; no cloud API is used.",
         ],
         sample_command=(
-            "tracecarbon import kepler kepler_snapshot.txt --service storefront "
+            "tracecarbon import kepler-prometheus kepler_snapshot.txt --service storefront "
             "--metric kepler_container_cpu_joules_total --zone package"
         ),
         documentation_url="https://sustainable-computing.io/design/metrics/",
@@ -215,7 +215,9 @@ def parse_kepler(text: str, options: ImportOptions) -> list[MeasurementObservati
                         "metric": metric,
                         "labels": labels,
                     },
-                    quality=QualityAssessment(grade=QualityGrade.medium, warnings=[], limitations=list(_LIMITATIONS)),
+                    quality=QualityAssessment(
+                        grade=QualityGrade.medium, warnings=[], limitations=list(_LIMITATIONS)
+                    ),
                     raw_reference=RawReference(
                         source_file=options.source_file,
                         imported_from=ADAPTER_ID,

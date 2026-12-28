@@ -1,0 +1,99 @@
+name: Integration / measurement source proposal
+description: Propose a new measurement source, exporter or OpenTelemetry integration
+labels: ["integration"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to propose a source TraceCarbon should read from (a measurement tool,
+        hardware counter exporter or OpenTelemetry component). TraceCarbon only stores what a
+        source actually reports: raw measurement / estimate stays distinct from allocation and
+        SCI results, and every limitation must be stated.
+  - type: input
+    id: source
+    attributes:
+      label: Source or tool name
+      placeholder: e.g. Scaphandre, Kepler, a vendor RAPL exporter
+    validations:
+      required: true
+  - type: input
+    id: upstream
+    attributes:
+      label: Upstream repository or documentation URL
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and date checked
+      placeholder: e.g. v1.0.3, checked 2026-12-27
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: Upstream licence
+      description: Include whether the exporter/agent code or only its data output would be consumed.
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: How would TraceCarbon read it?
+      options:
+        - Exported file (CSV / JSON / Prometheus text snapshot)
+        - Prometheus scrape endpoint
+        - OpenTelemetry (OTLP) metrics or traces
+        - HTTP API pull
+        - Other (explain below)
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output format and granularity
+      description: |
+        Metric names, units, whether values are counters or gauges, target identity carried
+        (container / pod / host / service / process), timestamp format, and typical sampling
+        interval. A short redacted or synthetic sample is very helpful.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Measurement method, evidence class and limitations
+      description: |
+        Is the value read from a hardware counter, modelled, or derived? Which method keyword
+        should the adapter map it to (measured / estimated / allocated / synthetic)? Known
+        limitations (RAPL zone overlap, sampling gaps, estimator assumptions, platform support).
+    validations:
+      required: true
+  - type: textarea
+    id: permissions
+    attributes:
+      label: Required permissions and platform support
+      description: |
+        e.g. Linux only, powercap/RAPL read access, eBPF privileged DaemonSet, root, no elevation.
+        Explain why each permission is needed and how it can be restricted.
+    validations:
+      required: true
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you contribute the adapter or a fixture?
+      options:
+        - Yes, adapter plus deterministic synthetic fixture
+        - Yes, synthetic fixture only
+        - No, proposal only
+        - Not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I have not included secrets, personal data or confidential infrastructure details in this issue.
+          required: true
+        - label: I understand values from an estimator must be labelled estimated, not measured.
+          required: true

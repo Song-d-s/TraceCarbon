@@ -135,7 +135,9 @@ async def checkout(request: Request) -> JSONResponse:
         "demo.data": "synthetic",
         "demo.fail": fail,
     }
-    with tracer.start_as_current_span(f"{request.method} /checkout", kind=SpanKind.SERVER, attributes=attributes) as span:
+    with tracer.start_as_current_span(
+        f"{request.method} /checkout", kind=SpanKind.SERVER, attributes=attributes
+    ) as span:
         cart_items = 3
         await _step("validate_cart", 0.015, **{"demo.cart_items": cart_items})
         await _step("reserve_inventory", 0.025, **{"demo.sku_count": cart_items})

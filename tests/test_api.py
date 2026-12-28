@@ -45,7 +45,9 @@ def _otlp_proto(trace_suffix: str = "aa") -> bytes:
                                 kind=Span.SPAN_KIND_SERVER,
                                 start_time_unix_nano=start_ns,
                                 end_time_unix_nano=start_ns + 1_000_000_000,
-                                attributes=[KeyValue(key="http.request.method", value=AnyValue(string_value="POST"))],
+                                attributes=[
+                                    KeyValue(key="http.request.method", value=AnyValue(string_value="POST"))
+                                ],
                             )
                         ]
                     )
@@ -121,6 +123,7 @@ def test_openapi_documents_versioned_routes(client):
         "/api/v1/allocations/run",
         "/api/v1/allocations/runs",
         "/api/v1/allocations/summary",
+        "/api/v1/allocations/{allocation_id}",
         "/api/v1/import",
         "/api/v1/adapters",
         "/api/v1/sci/calculate",
@@ -135,7 +138,12 @@ def test_openapi_documents_versioned_routes(client):
 
 def test_adapters_lists_available_and_planned(client):
     body = client.get("/api/v1/adapters").json()
-    assert set(body["available"]) == {"codecarbon-csv", "powerjoular-csv", "kepler-prometheus", "generic-json"}
+    assert set(body["available"]) == {
+        "codecarbon-csv",
+        "powerjoular-csv",
+        "kepler-prometheus",
+        "generic-json",
+    }
     assert {"scaphandre-prometheus", "green-metrics-tool-export"} <= set(body["planned"])
     for adapter in body["adapters"]:
         assert adapter["limitations"], adapter["id"]
@@ -207,7 +215,11 @@ def test_seeded_services_and_correlation(seeded_client):
     assert billing["allocated_joules"] == 0.0
     assert billing["correlation"]["unmatched"] == billing["spans"]
     summary = seeded_client.get("/api/v1/correlation/summary").json()
-    total = summary["status_counts"]["correlated"] + summary["status_counts"]["ambiguous"] + summary["status_counts"]["unmatched"]
+    total = (
+        summary["status_counts"]["correlated"]
+        + summary["status_counts"]["ambiguous"]
+        + summary["status_counts"]["unmatched"]
+    )
     assert total == summary["spans_considered"] > 0
     assert summary["basis_counts"].get("container_id", 0) > 0
     assert summary["status_counts"]["ambiguous"] == 0
@@ -268,7 +280,11 @@ def test_trace_detail_unmatched_trace_shows_zero_allocation_and_reason(seeded_cl
     billing = seeded_client.get("/api/v1/traces?service=billing&limit=1").json()["traces"][0]
     detail = seeded_client.get(f"/api/v1/traces/{billing['trace_id']}").json()
     assert detail["allocated_joules_total"] == 0.0
-    assert detail["correlation_totals"] == {"correlated": 0, "ambiguous": 0, "unmatched": detail["span_count"]}
+    assert detail["correlation_totals"] == {
+        "correlated": 0,
+        "ambiguous": 0,
+        "unmatched": detail["span_count"],
+    }
     for s in detail["spans"]:
         assert s["allocations"] == []
         assert s["correlation"]["status"] == "unmatched"
@@ -280,7 +296,9 @@ def test_measurements_filters_and_detail(seeded_client):
     assert listing["total"] == 3
     assert len(listing["measurements"]) == 2
     assert listing["limit"] == 2
-    filtered = seeded_client.get("/api/v1/measurements?evidence_class=synthetic&source=synthetic.fixture").json()
+    filtered = seeded_client.get(
+        "/api/v1/measurements?evidence_class=synthetic&source=synthetic.fixture"
+    ).json()
     assert filtered["total"] == 3
     none = seeded_client.get("/api/v1/measurements?evidence_class=measured").json()
     assert none["total"] == 0
@@ -288,7 +306,9 @@ def test_measurements_filters_and_detail(seeded_client):
     assert by_container["total"] == 3
     by_host = seeded_client.get("/api/v1/measurements?host=demo-host").json()
     assert by_host["total"] == 3
-    window = seeded_client.get("/api/v1/measurements?start=2020-01-01T00:00:00Z&end=2020-01-02T00:00:00Z").json()
+    window = seeded_client.get(
+        "/api/v1/measurements?start=2020-01-01T00:00:00Z&end=2020-01-02T00:00:00Z"
+    ).json()
     assert window["total"] == 0
 
     sample = listing["measurements"][0]
@@ -300,6 +320,25 @@ def test_measurements_filters_and_detail(seeded_client):
     assert detail["derived_scalar"]["unit"] == "J"
     assert detail["derived_scalar"]["value"] == pytest.approx(sample["normalized_value"])
     assert detail["raw_reference"]["imported_from"] == "tracecarbon demo seed"
+    coverage = detail["coverage"]
+    assert coverage["series_observations"] in (1, 3)
+    assert coverage["missing_intervals_total"] >= 0
+    assert "Nothing is known about time before" in coverage["note"]
+    correlation = detail["correlation"]
+    assert correlation["traces_total"] >= len(correlation["traces"])
+    assert "not stored evidence" in correlation["note"]
+
+    # The seeded energy windows form one contiguous series: no internal gaps.
+    energy = seeded_client.get("/api/v1/measurements?measurement_type=energy").json()["measurements"][0]
+    energy_detail = seeded_client.get(f"/api/v1/measurements/{energy['observation_id']}").json()
+    assert energy_detail["coverage"]["series_observations"] == 3
+    assert energy_detail["coverage"]["missing_intervals"] == []
+    assert energy_detail["coverage"]["coverage_ratio"] == pytest.approx(1.0)
+    assert energy_detail["correlation"]["correlated_spans"] > 0
+    trace_ids = {t["trace_id"] for t in energy_detail["correlation"]["traces"]}
+    assert trace_ids <= {
+        t["trace_id"] for t in seeded_client.get("/api/v1/traces?limit=200").json()["traces"]
+    }
 
 
 def test_allocations_listing_runs_and_summary(seeded_client):
@@ -308,6 +347,13 @@ def test_allocations_listing_runs_and_summary(seeded_client):
     assert len(allocations["allocations"]) == 3
     sample = allocations["allocations"][0]
     assert sample["evidence_class"] == "allocated"
+    single = seeded_client.get(f"/api/v1/allocations/{sample['allocation_id']}")
+    assert single.status_code == 200
+    assert single.json() == sample
+    assert seeded_client.get("/api/v1/allocations/alr_does_not_exist").status_code == 404
+    # Literal sibling routes are not swallowed by the {allocation_id} route.
+    assert seeded_client.get("/api/v1/allocations/runs").json()["runs"]
+    assert "allocated_joules" in seeded_client.get("/api/v1/allocations/summary").json()
     by_trace = seeded_client.get(f"/api/v1/allocations?trace_id={sample['trace_id']}").json()
     assert by_trace["total"] >= 1
     by_service = seeded_client.get("/api/v1/allocations?service=billing").json()
@@ -364,8 +410,18 @@ SCI_BODY = {
     "period_start": "2026-03-01T12:00:00Z",
     "period_end": "2026-03-01T13:00:00Z",
     "energy": {"value": 3.6, "unit": "MJ", "source": "measured fixture", "evidence_class": "measured"},
-    "carbon_intensity": {"value": 0.25, "unit": "kgCO2e/kWh", "source": "grid fixture", "evidence_class": "measured"},
-    "embodied": {"value": 250, "unit": "gCO2e", "source": "vendor LCA fixture", "evidence_class": "estimated"},
+    "carbon_intensity": {
+        "value": 0.25,
+        "unit": "kgCO2e/kWh",
+        "source": "grid fixture",
+        "evidence_class": "measured",
+    },
+    "embodied": {
+        "value": 250,
+        "unit": "gCO2e",
+        "source": "vendor LCA fixture",
+        "evidence_class": "estimated",
+    },
     "assumptions": ["fixture values"],
 }
 
@@ -423,7 +479,10 @@ def test_sci_calculate_validation_errors(client):
     assert client.post("/api/v1/sci/calculate", json={**SCI_BODY, "functional_unit": ""}).status_code == 422
     bad_unit = {**SCI_BODY, "energy": {"value": 1, "unit": "W", "source": "x", "evidence_class": "measured"}}
     assert client.post("/api/v1/sci/calculate", json=bad_unit).status_code == 422
-    missing_source = {**SCI_BODY, "energy": {"value": 1, "unit": "kWh", "source": "", "evidence_class": "measured"}}
+    missing_source = {
+        **SCI_BODY,
+        "energy": {"value": 1, "unit": "kWh", "source": "", "evidence_class": "measured"},
+    }
     assert client.post("/api/v1/sci/calculate", json=missing_source).status_code == 422
     bad_period = {**SCI_BODY, "period_end": "2026-03-01T11:00:00Z"}
     assert client.post("/api/v1/sci/calculate", json=bad_period).status_code == 422
@@ -446,7 +505,15 @@ def _import(client, adapter: str, content: str | bytes, filename: str = "snapsho
 
 
 def test_import_codecarbon_is_idempotent(client):
-    first = _import(client, "codecarbon-csv", CODECARBON, "emissions.csv", host="node-1", container_id="ctr-1", service="checkout")
+    first = _import(
+        client,
+        "codecarbon-csv",
+        CODECARBON,
+        "emissions.csv",
+        host="node-1",
+        container_id="ctr-1",
+        service="checkout",
+    )
     assert first.status_code == 200
     body = first.json()
     assert body["inserted"] == 2
@@ -460,7 +527,15 @@ def test_import_codecarbon_is_idempotent(client):
     assert body["preview"][0]["period_end"] == "2026-03-01T12:00:00+00:00"
     assert body["preview"][0]["evidence_class"] == "estimated"
 
-    again = _import(client, "codecarbon-csv", CODECARBON, "emissions.csv", host="node-1", container_id="ctr-1", service="checkout")
+    again = _import(
+        client,
+        "codecarbon-csv",
+        CODECARBON,
+        "emissions.csv",
+        host="node-1",
+        container_id="ctr-1",
+        service="checkout",
+    )
     assert again.json()["inserted"] == 0
     assert again.json()["duplicates_skipped"] == 2
 
@@ -516,15 +591,19 @@ def test_import_enforces_max_bytes(client, monkeypatch):
     from tracecarbon.api import app as app_module
 
     monkeypatch.setattr(app_module, "MAX_IMPORT_BYTES", 256)
-    too_big = _import(client, "codecarbon-csv", CODECARBON, "emissions.csv", host="node-1", container_id="ctr-1")
+    too_big = _import(
+        client, "codecarbon-csv", CODECARBON, "emissions.csv", host="node-1", container_id="ctr-1"
+    )
     assert too_big.status_code == 413
     assert "file exceeds 256 bytes" in too_big.json()["detail"]
     # Nothing was stored by the rejected upload.
     assert client.get("/api/v1/measurements").json()["total"] == 0
     # A payload within the limit still works when it is a valid snapshot.
-    small = '{"observations":[{"source":"s","measurement_type":"energy","value":1,"unit":"J",' \
-            '"period_start":"2026-03-01T12:00:00Z","period_end":"2026-03-01T12:00:10Z",' \
-            '"method":"synthetic_fixture","direct_measurement":false}]}'
+    small = (
+        '{"observations":[{"source":"s","measurement_type":"energy","value":1,"unit":"J",'
+        '"period_start":"2026-03-01T12:00:00Z","period_end":"2026-03-01T12:00:10Z",'
+        '"method":"synthetic_fixture","direct_measurement":false}]}'
+    )
     assert len(small.encode("utf-8")) <= 256
     accepted = _import(client, "generic-json", small, "small.json")
     assert accepted.status_code == 200
@@ -537,7 +616,9 @@ def test_import_enforces_max_bytes(client, monkeypatch):
 
 
 def test_otlp_protobuf_ingestion_and_trace_detail(client):
-    response = client.post("/v1/traces", content=_otlp_proto(), headers={"content-type": "application/x-protobuf"})
+    response = client.post(
+        "/v1/traces", content=_otlp_proto(), headers={"content-type": "application/x-protobuf"}
+    )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/x-protobuf")
 
@@ -571,8 +652,64 @@ def test_otlp_json_ingestion_and_duplicate_span_is_idempotent(client):
     assert trace["root"]["duration_ms"] == pytest.approx(1000.0)
 
 
+def test_redaction_settings_are_configurable_by_environment(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from tracecarbon.api import create_app
+
+    # Extra redaction terms are literal (the "." must not act as a regex wildcard) and
+    # extra span allow-list keys extend the default list from the environment.
+    monkeypatch.setenv("TRACECARBON_REDACT_PATTERNS", "customer, a.b")
+    monkeypatch.setenv(
+        "TRACECARBON_EXTRA_SPAN_ATTRIBUTES", "custom.tenant, custom.axb, custom.a.b, custom.mixed"
+    )
+    app = create_app(str(tmp_path / "redact.db"))
+    attrs = [
+        {"key": "custom.tenant", "value": {"stringValue": "team-a"}},
+        {"key": "custom.customer_ref", "value": {"stringValue": "c-1"}},
+        {"key": "custom.axb", "value": {"stringValue": "kept"}},
+        {"key": "custom.a.b", "value": {"stringValue": "dropped"}},
+        {"key": "custom.mixed", "value": {"stringValue": "kept"}},
+        {"key": "user.email", "value": {"stringValue": "a@b.c"}},
+        {"key": "http.request.method", "value": {"stringValue": "POST"}},
+    ]
+    body = {
+        "resourceSpans": [
+            {
+                "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "billing"}}]},
+                "scopeSpans": [
+                    {
+                        "spans": [
+                            {
+                                "traceId": "cc" * 16,
+                                "spanId": "ce" * 8,
+                                "name": "job",
+                                "startTimeUnixNano": "1772366400000000000",
+                                "endTimeUnixNano": "1772366401000000000",
+                                "attributes": attrs,
+                            }
+                        ]
+                    }
+                ],
+            }
+        ]
+    }
+    with TestClient(app) as c:
+        assert c.post("/v1/traces", json=body).status_code == 200
+        trace = c.get(f"/api/v1/traces/{'cc' * 16}").json()
+    assert len(trace["spans"]) == 1
+    assert trace["spans"][0]["span"]["attributes"] == {
+        "custom.tenant": "team-a",
+        "custom.axb": "kept",
+        "custom.mixed": "kept",
+        "http.request.method": "POST",
+    }
+
+
 def test_otlp_rejects_malformed_payloads(client):
-    bad_proto = client.post("/v1/traces", content=b"\xff\xff\xff", headers={"content-type": "application/x-protobuf"})
+    bad_proto = client.post(
+        "/v1/traces", content=b"\xff\xff\xff", headers={"content-type": "application/x-protobuf"}
+    )
     assert bad_proto.status_code == 400
     bad_json = client.post("/v1/traces", content=b"{nope", headers={"content-type": "application/json"})
     assert bad_json.status_code == 400
@@ -582,7 +719,12 @@ def test_otlp_rejects_malformed_payloads(client):
 
 def test_end_to_end_import_otlp_then_allocate(client):
     """The core journey: ingest a trace and a matching source, allocate, build an SCI draft."""
-    assert client.post("/v1/traces", content=_otlp_proto("cc"), headers={"content-type": "application/x-protobuf"}).status_code == 200
+    assert (
+        client.post(
+            "/v1/traces", content=_otlp_proto("cc"), headers={"content-type": "application/x-protobuf"}
+        ).status_code
+        == 200
+    )
     # Kepler counter spans 12:00:00 -> 12:00:10 for container ctr-1 on node-a; align the span inside it.
     kepler = (
         'kepler_container_cpu_joules_total{container_id="ctr-1",zone="package"} 1000 1772366400000\n'
@@ -596,6 +738,7 @@ def test_end_to_end_import_otlp_then_allocate(client):
 
     # Now ingest an observation whose explicit identity matches the span's resource.
     import json as _json
+
     payload = _json.dumps(
         {
             "observations": [

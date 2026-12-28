@@ -96,9 +96,7 @@ def convert(value: float, from_unit: str, to_unit: str) -> float:
     src = _unit(from_unit)
     dst = _unit(to_unit)
     if src.dimension != dst.dimension:
-        raise UnitError(
-            f"Cannot convert {from_unit!r} ({src.dimension}) to {to_unit!r} ({dst.dimension})"
-        )
+        raise UnitError(f"Cannot convert {from_unit!r} ({src.dimension}) to {to_unit!r} ({dst.dimension})")
     return float(value) * src.factor / dst.factor
 
 

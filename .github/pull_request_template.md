@@ -18,7 +18,8 @@
 ## Checks run
 
 - [ ] `pytest`
-- [ ] `ruff check packages tests`
+- [ ] `ruff check packages tests apps/demo-service deploy/demo-measurements`
+- [ ] `ruff format --check packages tests apps/demo-service deploy/demo-measurements`
 - [ ] `mypy packages/tracecarbon/src`
 - [ ] `apps/web`: `npm run lint`, `npm test -- --run`, `npm run build`
 - [ ] UI screenshots / accessibility check (if UI changed)

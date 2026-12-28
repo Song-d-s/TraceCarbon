@@ -44,7 +44,7 @@ INFO = register(
             "The importer's own identity is never inferred; target identity must be in the JSON or supplied by flags.",
         ],
         required_permissions=["File read access only."],
-        sample_command="tracecarbon import generic observations.json",
+        sample_command="tracecarbon import generic-json observations.json",
         documentation_url=None,
     )
 )
@@ -74,9 +74,7 @@ def parse_generic_json(text: str, options: ImportOptions) -> list[MeasurementObs
             target = ResourceIdentity(**merged)
             method = str(item.get("method", ""))
             if method not in _ALLOWED_METHODS:
-                raise AdapterError(
-                    f"item {index}: method must be one of {sorted(_ALLOWED_METHODS)}"
-                )
+                raise AdapterError(f"item {index}: method must be one of {sorted(_ALLOWED_METHODS)}")
             direct = bool(item.get("direct_measurement", False))
             evidence_raw = item.get("evidence_class")
             evidence = EvidenceClass(evidence_raw) if evidence_raw else None

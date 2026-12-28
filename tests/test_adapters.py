@@ -21,7 +21,9 @@ CODECARBON_CSV = """timestamp,project_name,run_id,duration,emissions,emissions_r
 2026-03-01T12:10:00,checkout,run-2,300,6.0,0.02,,0.02,0.005,0.005,India,,,linux,3.3.3,process,Test CPU
 """
 
-OPTS = ImportOptions(host_name="demo-host", container_id="ctr-1", service_name="storefront", source_file="emissions.csv")
+OPTS = ImportOptions(
+    host_name="demo-host", container_id="ctr-1", service_name="storefront", source_file="emissions.csv"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +49,15 @@ def test_registry_lists_available_and_planned_with_licenses():
     pj = ADAPTER_REGISTRY["powerjoular-csv"]
     assert "GPL-3.0" in pj.license
     assert "no PowerJoular code" in pj.license
+
+
+def test_every_available_adapter_sample_command_imports_with_its_own_id():
+    available = [a for a in adapter_info() if a["status"] == "available"]
+    assert {a["id"] for a in available} == set(PARSERS)
+    for item in available:
+        command = item["sample_command"]
+        assert command, item["id"]
+        assert command.startswith(f"tracecarbon import {item['id']} "), (item["id"], command)
 
 
 # ---------------------------------------------------------------------------

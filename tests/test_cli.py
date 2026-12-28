@@ -28,8 +28,19 @@ def test_version_flag():
 def test_demo_seed_status_allocate_correlate_flow(tmp_path, capsys):
     db = str(tmp_path / "cli.db")
     code, out, err = run_cli(
-        capsys, "demo", "seed", "--db", db, "--windows", "2", "--window-minutes", "2",
-        "--now", "2026-03-01T12:00:00Z", "--seed", "7",
+        capsys,
+        "demo",
+        "seed",
+        "--db",
+        db,
+        "--windows",
+        "2",
+        "--window-minutes",
+        "2",
+        "--now",
+        "2026-03-01T12:00:00Z",
+        "--seed",
+        "7",
     )
     assert code == 0
     seeded = json.loads(out)
@@ -50,8 +61,14 @@ def test_demo_seed_status_allocate_correlate_flow(tmp_path, capsys):
     assert summary["status_counts"]["correlated"] > 0
 
     code, out, _ = run_cli(
-        capsys, "allocate", "--db", db,
-        "--window-start", "2026-03-01T11:56:00Z", "--window-end", "2026-03-01T12:00:00Z",
+        capsys,
+        "allocate",
+        "--db",
+        db,
+        "--window-start",
+        "2026-03-01T11:56:00Z",
+        "--window-end",
+        "2026-03-01T12:00:00Z",
     )
     run = json.loads(out)
     assert run["records_stored"] > 0
@@ -73,8 +90,18 @@ def test_import_command_from_file_and_stdin(tmp_path, capsys):
     csv_path = tmp_path / "emissions.csv"
     csv_path.write_text(CODECARBON, encoding="utf-8")
     code, out, _ = run_cli(
-        capsys, "import", "codecarbon-csv", str(csv_path), "--db", db,
-        "--host", "node-1", "--container-id", "ctr-1", "--service", "checkout",
+        capsys,
+        "import",
+        "codecarbon-csv",
+        str(csv_path),
+        "--db",
+        db,
+        "--host",
+        "node-1",
+        "--container-id",
+        "ctr-1",
+        "--service",
+        "checkout",
     )
     assert code == 0
     first = json.loads(out)
@@ -84,8 +111,19 @@ def test_import_command_from_file_and_stdin(tmp_path, capsys):
 
     # Identical import again: idempotent.
     code, out, _ = run_cli(
-        capsys, "import", "codecarbon-csv", str(csv_path), "--db", db,
-        "--host", "node-1", "--container-id", "ctr-1", "--service", "checkout", "--preview",
+        capsys,
+        "import",
+        "codecarbon-csv",
+        str(csv_path),
+        "--db",
+        db,
+        "--host",
+        "node-1",
+        "--container-id",
+        "ctr-1",
+        "--service",
+        "checkout",
+        "--preview",
     )
     second = json.loads(out)
     assert second["inserted"] == 0 and second["duplicates_skipped"] == 1
@@ -122,8 +160,16 @@ def test_import_command_enforces_max_import_bytes(tmp_path, capsys, monkeypatch)
     csv_path.write_text(CODECARBON, encoding="utf-8")
     monkeypatch.setenv("TRACECARBON_MAX_IMPORT_BYTES", "32")
     code, out, err = run_cli(
-        capsys, "import", "codecarbon-csv", str(csv_path), "--db", db,
-        "--host", "node-1", "--container-id", "ctr-1",
+        capsys,
+        "import",
+        "codecarbon-csv",
+        str(csv_path),
+        "--db",
+        db,
+        "--host",
+        "node-1",
+        "--container-id",
+        "ctr-1",
     )
     assert code == 2
     assert out == ""
@@ -136,15 +182,42 @@ def test_import_command_enforces_max_import_bytes(tmp_path, capsys, monkeypatch)
 def test_sci_calculate_from_flags_and_request_file(tmp_path, capsys):
     db = str(tmp_path / "sci.db")
     base = [
-        "sci", "calculate", "--db", db,
-        "--boundary", "checkout service", "--functional-unit", "request", "--r", "100",
-        "--period-start", "2026-03-01T12:00:00Z", "--period-end", "2026-03-01T13:00:00Z",
+        "sci",
+        "calculate",
+        "--db",
+        db,
+        "--boundary",
+        "checkout service",
+        "--functional-unit",
+        "request",
+        "--r",
+        "100",
+        "--period-start",
+        "2026-03-01T12:00:00Z",
+        "--period-end",
+        "2026-03-01T13:00:00Z",
     ]
     code, out, _ = run_cli(
-        capsys, *base,
-        "--energy-kwh", "2", "--energy-source", "fixture meter", "--energy-class", "measured",
-        "--intensity", "250", "--intensity-source", "fixture grid", "--intensity-class", "measured",
-        "--embodied-g", "500", "--embodied-source", "fixture LCA", "--embodied-class", "estimated",
+        capsys,
+        *base,
+        "--energy-kwh",
+        "2",
+        "--energy-source",
+        "fixture meter",
+        "--energy-class",
+        "measured",
+        "--intensity",
+        "250",
+        "--intensity-source",
+        "fixture grid",
+        "--intensity-class",
+        "measured",
+        "--embodied-g",
+        "500",
+        "--embodied-source",
+        "fixture LCA",
+        "--embodied-class",
+        "estimated",
     )
     assert code == 0
     report = json.loads(out)
@@ -153,10 +226,27 @@ def test_sci_calculate_from_flags_and_request_file(tmp_path, capsys):
     assert report["result"]["sci_value"] == pytest.approx(10.0)
 
     code, out, _ = run_cli(
-        capsys, "sci", "calculate", "--db", db,
-        "--boundary", "checkout service", "--functional-unit", "request", "--r", "100",
-        "--period-start", "2026-03-01T12:00:00Z", "--period-end", "2026-03-01T13:00:00Z",
-        "--format", "markdown", "--energy-kwh", "2", "--energy-source", "fixture meter",
+        capsys,
+        "sci",
+        "calculate",
+        "--db",
+        db,
+        "--boundary",
+        "checkout service",
+        "--functional-unit",
+        "request",
+        "--r",
+        "100",
+        "--period-start",
+        "2026-03-01T12:00:00Z",
+        "--period-end",
+        "2026-03-01T13:00:00Z",
+        "--format",
+        "markdown",
+        "--energy-kwh",
+        "2",
+        "--energy-source",
+        "fixture meter",
     )
     # Missing --functional-unit etc. are present in base[:10]; embodied omitted -> incomplete report in markdown.
     assert code == 0
@@ -164,16 +254,26 @@ def test_sci_calculate_from_flags_and_request_file(tmp_path, capsys):
     assert "embodied emissions (M)" in out
 
     request_file = tmp_path / "request.json"
-    request_file.write_text(json.dumps({
-        "boundary": "from file",
-        "functional_unit": "request",
-        "r_value": 50,
-        "period_start": "2026-03-01T12:00:00Z",
-        "period_end": "2026-03-01T13:00:00Z",
-        "energy": {"value": 1, "unit": "kWh", "source": "file fixture", "evidence_class": "measured"},
-        "carbon_intensity": {"value": 100, "unit": "gCO2e/kWh", "source": "file", "evidence_class": "measured"},
-        "embodied": {"value": 0, "unit": "gCO2e", "source": "file", "evidence_class": "measured"},
-    }), encoding="utf-8")
+    request_file.write_text(
+        json.dumps(
+            {
+                "boundary": "from file",
+                "functional_unit": "request",
+                "r_value": 50,
+                "period_start": "2026-03-01T12:00:00Z",
+                "period_end": "2026-03-01T13:00:00Z",
+                "energy": {"value": 1, "unit": "kWh", "source": "file fixture", "evidence_class": "measured"},
+                "carbon_intensity": {
+                    "value": 100,
+                    "unit": "gCO2e/kWh",
+                    "source": "file",
+                    "evidence_class": "measured",
+                },
+                "embodied": {"value": 0, "unit": "gCO2e", "source": "file", "evidence_class": "measured"},
+            }
+        ),
+        encoding="utf-8",
+    )
     code, out, _ = run_cli(capsys, "sci", "calculate", "--db", db, "--request", str(request_file))
     assert code == 0
     assert json.loads(out)["result"]["sci_value"] == pytest.approx(2.0)

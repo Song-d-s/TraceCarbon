@@ -81,3 +81,116 @@ replaced by raw GitHub documentation files or release pages.
 * Any live grid carbon-intensity API: **not integrated by design**; `I` is an explicit input.
 * Real hardware measurements of any kind: no physical measurement was performed for this
   repository. All test data is synthetic.
+
+## 6. Addendum: cloud interfaces, new prior art, demand and proceed decision
+
+Added 2026-12-27 during the follow-up pass. Nothing above is retracted; this section
+records later checks and the decisions taken from them.
+
+### 6.1 Cloud provider carbon interfaces (not usable as per-span evidence)
+
+| Provider | Interface | Granularity / latency | Access path | Implication for TraceCarbon |
+|---|---|---|---|---|
+| AWS | Customer Carbon Footprint Tool / AWS Sustainability | Monthly account-level estimates; since **2025-12-16** published between the **15th and 21st of the month following usage** (previously up to a three-month lag); by scope, Region and service. | Billing and Cost Management console; the AWS Sustainability user guide notes data appears the month after usage and omits immaterial amounts (<0.5 g CO2e). | Account/Region/service aggregate, no workload or span dimension and no raw observation window. Not an evidence input. |
+| Microsoft Azure | Emissions Impact Dashboard (and Microsoft 365 variant) | **Monthly**, by service and data-center region. | Power BI app connected to the organization's data (up to 24 h to appear). Microsoft documents that the Power BI-hosted dashboard is **retired 2027-03-31**. | Too coarse and time-lagged for span correlation; retirement notice makes it a poor integration target. |
+| Google Cloud | Carbon Footprint export to BigQuery | **Monthly** partitioned table `carbon_footprint`; exported on the **15th of the following month**; backfill to Jan 2021; per billing account and covered services; BigQuery storage/query costs apply. | BigQuery Data Transfer Service; service agent `els-da-carbon@gcp-carbon-footprint-exports.iam.gserviceaccount.com` needs access to the destination dataset. | Monthly billing-account aggregate; not per-span. A possible future reconciliation import, not a measurement source. |
+
+Sources:
+
+* AWS announcement: <https://aws.amazon.com/about-aws/whats-new/2025/12/aws-reduces-publishing-time-carbon-footprint-data>
+* AWS Sustainability user guide: <https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/ccft-overview.html>
+* Azure deployment considerations (updated 2025-10-21, includes the retirement notice):
+  <https://learn.microsoft.com/en-us/industry/well-architected/sustainability/emissions-impact-dashboard-deploy>
+* Google Cloud export documentation: <https://docs.cloud.google.com/carbon-footprint/docs/export>
+
+**Decision:** none of these is integrated as an evidence source. They measure a billing
+account, not a trace, and are monthly and lagged. If reconciliation against cloud bills is
+added later, it should be a clearly separate "reconciliation import" (not an
+`observations` row) because it cannot satisfy the time-window and target-identity rules in
+[DATA_MODEL.md](DATA_MODEL.md).
+
+### 6.2 New prior art: Perf Sentinel
+
+Checked 2026-12-27: `Institut-du-Numerique-Responsable/perf-sentinel`, created 2026-03-14,
+47 stars, 4 open issues, latest release **v0.58.2** (2026-12-26), licence **AGPL-3.0**,
+self-described (pre-1.0 beta) as performance anti-pattern detection (N+1, redundant, slow,
+fan-out, chatty, pool saturation, serialized calls) with carbon-aware scoring. Its
+documentation describes OTel input through a CI gate or OTLP daemon, bottom-up energy
+estimates using RAPL via Alumet/Scaphandre/Kepler or Redfish, and an SCI v1.0 numerator
+with per-region `co2.total` and `co2.avoidable` figures.
+
+Difference from TraceCarbon: Perf Sentinel finds inefficient call patterns and produces
+**estimates**; it is not a provenance ledger of raw measurement windows and does not
+implement an explicit allocation policy over stored observations. Its AGPL-3.0 licence
+means no code is reused. It is listed as another consumer of OTel data, not a source
+adapter.
+
+### 6.3 Upstream repository activity snapshot
+
+GitHub API on 2026-12-27 (stars/open issues/pushed at; latest release):
+
+| Repository | Licence | Stars | Open issues | Last push | Latest release |
+|---|---|---|---|---|---|
+| `mlco2/codecarbon` | MIT | 1969 | 139 | 2026-12-25 | v3.3.3 (2026-11-22) |
+| `sustainable-computing-io/kepler` | Apache-2.0 | 1631 | 85 | 2026-12-24 | v0.14.3 (2026-12-04) |
+| `joular/powerjoular` | GPL-3.0 | 132 | 3 | 2026-12-03 | 2.0.0 (2026-12-03) |
+| `hubblo-org/scaphandre` | Apache-2.0 | 2025 | 105 | 2026-07-19 | v1.0.3 (2026-07-17) |
+| `green-coding-solutions/green-metrics-tool` | metadata `NOASSERTION` (upstream AGPL-3.0) | 261 | 56 | 2026-12-25 | v5.0 (2026-12-09) |
+| `Institut-du-Numerique-Responsable/perf-sentinel` | AGPL-3.0 | 47 | 4 | 2026-12-26 | v0.58.2 (2026-12-26) |
+
+All are active. That cuts both ways: the input tools keep improving (good for TraceCarbon's
+adapters), and each could add trace awareness on its own. The formats imported by
+TraceCarbon are documented public outputs, so adapter maintenance is bounded.
+
+### 6.4 Demand validation (what evidence exists, and what does not)
+
+No user interviews, waitlist, download counts or design-partner commitments exist for this
+alpha. The evidence available is indirect:
+
+* Upstream issue `mlco2/codecarbon#504`, "RFE: Add support for OpenTelemetry metrics and
+  tracing" (opened 2024-02-23, still open on 2026-12-27), shows users of an estimator tool
+  asking for trace-level integration.
+* The Green Software Foundation runs an SCI for OpenTelemetry assembly (Jul–Dec 2026,
+  Pre-Draft); standards work at that level implies shared pain, though it is not proof of
+  product demand.
+* GitHub searches for trace/OTel issues in Kepler, CodeCarbon and Scaphandre return very
+  few items (Kepler: 2; CodeCarbon: 4, including #504), so the conversation is early rather
+  than crowded.
+
+**Honest read:** problem plausibility is supported; purchasing/adoption demand is
+unproven. The realistic path is bottom-up among platform/SRE teams already running OTel
+and Kepler or Scaphandre, starting as a local pilot (one service, one host or namespace,
+one SCI boundary), then team-wide. The trigger to re-evaluate scope is when GSF
+SCI-for-OTel reaches a stable status: if OTel exporters emit trustworthy energy directly,
+TraceCarbon should consume those conventions and keep its value in provenance, allocation
+and SCI reporting rather than in correlation alone.
+
+### 6.5 Licence choice: Apache-2.0
+
+TraceCarbon is licensed **Apache-2.0** (see `LICENSE`). Reasons:
+
+* Permissive: companies can run, modify and embed it without an obligation to publish
+  their own code, which matters for an in-house observability tool.
+* Explicit patent grant and patent-litigation termination terms, which MIT lacks — useful
+  for something designed to become infrastructure.
+* Compatible with the MIT/Apache-2.0 inputs it reads at runtime (OTel, Kepler, CodeCarbon
+  data) and with the Apache-2.0 ecosystem of OpenTelemetry.
+* It is deliberately **not** GPL/AGPL: no GPL-3.0 (PowerJoular) or AGPL-3.0 (Green Metrics
+  Tool, Perf Sentinel) code is copied or linked. Those tools are supported only through
+  format imports of files they export, and their licences are recorded in the adapter
+  registry.
+
+### 6.6 Proceed decision
+
+**Decision: proceed** with TraceCarbon as an open-source, local-first evidence ledger.
+
+| Question | Confidence | Basis |
+|---|---|---|
+| Can traces be linked to measurement observations defensibly, with gaps and conflicts shown? | **High** — implemented and tested | Deterministic correlation tiers, allocation with conservation checks, incomplete-SCI refusal, tests in `tests/` |
+| Do usable open measurement sources exist? | **High** | Active CodeCarbon, Kepler, PowerJoular, Scaphandre; all licence-checked |
+| Do stable SCI/OTel conventions exist yet? | **Low (they do not)** | `sci-otel` is Pre-Draft; TraceCarbon keeps a versioned internal model (ADR-012) |
+| Is there demonstrated market demand? | **Low–medium** | Indirect signals only (§6.4); no interviews or usage data |
+| Is a paid/cloud variant justified now? | **No** | Not built; out of scope |
+
+Conditions that would change this decision are recorded in §6.4 and in
+[PROJECT_STATUS.md](PROJECT_STATUS.md) §8.

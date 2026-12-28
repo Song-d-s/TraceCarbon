@@ -56,7 +56,7 @@ INFO = register(
             "Import needs file read access only. Collecting the CSV on Linux may require powercap/RAPL access, "
             "which is a host-level permission; see PowerJoular documentation.",
         ],
-        sample_command="tracecarbon import powerjoular power.csv --host demo-host --container-id ctr-storefront-01",
+        sample_command="tracecarbon import powerjoular-csv power.csv --host demo-host --container-id ctr-storefront-01",
         documentation_url="https://joular.github.io/powerjoular/ref/exports.html",
     )
 )
@@ -146,7 +146,9 @@ def parse_powerjoular(text: str, options: ImportOptions) -> list[MeasurementObse
                 f"{median_delta:.3f} s"
             )
         if is_process_file:
-            notes.append("Process file: only process CPU power is reported; GPU and RAM energy are not included.")
+            notes.append(
+                "Process file: only process CPU power is reported; GPU and RAM energy are not included."
+            )
         observations.append(
             MeasurementObservation(
                 source=SOURCE,
@@ -166,7 +168,10 @@ def parse_powerjoular(text: str, options: ImportOptions) -> list[MeasurementObse
                     f"PowerJoular CSV column '{power_col}' ({scope}); treated as constant power over "
                     "[sample_i, sample_i+1)."
                 ),
-                hardware={"source_file_kind": "process" if is_process_file else "system", "column": power_col},
+                hardware={
+                    "source_file_kind": "process" if is_process_file else "system",
+                    "column": power_col,
+                },
                 quality=QualityAssessment(grade=QualityGrade.medium, warnings=warnings, limitations=notes),
                 raw_reference=RawReference(
                     source_file=options.source_file,

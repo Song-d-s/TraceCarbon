@@ -128,9 +128,7 @@ def test_different_container_is_never_allocated(make_observation, make_span, t0)
     assert run.unattributed_joules_total == pytest.approx(80.0)
 
 
-def test_container_observation_takes_precedence_over_host_observation(
-    make_observation, make_span, t0
-):
+def test_container_observation_takes_precedence_over_host_observation(make_observation, make_span, t0):
     container_obs = make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
     host_obs = make_observation(
         value=600.0,
@@ -140,9 +138,7 @@ def test_container_observation_takes_precedence_over_host_observation(
         end=t0 + timedelta(seconds=10),
         target=ResourceIdentity(host_name="h1"),
     )
-    container_span = make_span(
-        span_id="in-container", start=t0, end=t0 + timedelta(seconds=10)
-    )
+    container_span = make_span(span_id="in-container", start=t0, end=t0 + timedelta(seconds=10))
     host_span = make_span(
         span_id="host-only",
         start=t0,
@@ -158,12 +154,16 @@ def test_container_observation_takes_precedence_over_host_observation(
     assert any("already receive energy from a more specific" in w for w in run.warnings)
 
 
-def test_overlapping_windows_for_same_target_are_not_double_allocated(
-    make_observation, make_span, t0
-):
-    first = make_observation(value=60.0, unit="J", source="a.source", start=t0, end=t0 + timedelta(seconds=30))
+def test_overlapping_windows_for_same_target_are_not_double_allocated(make_observation, make_span, t0):
+    first = make_observation(
+        value=60.0, unit="J", source="a.source", start=t0, end=t0 + timedelta(seconds=30)
+    )
     second = make_observation(
-        value=60.0, unit="J", source="b.source", start=t0 + timedelta(seconds=10), end=t0 + timedelta(seconds=40)
+        value=60.0,
+        unit="J",
+        source="b.source",
+        start=t0 + timedelta(seconds=10),
+        end=t0 + timedelta(seconds=40),
     )
     span = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=30))
     records, run = allocate([first, second], [span])
@@ -176,7 +176,11 @@ def test_overlapping_windows_for_same_target_are_not_double_allocated(
 
 def test_non_energy_observations_are_skipped_with_warning(make_observation, make_span, t0):
     carbon = make_observation(
-        value=500.0, unit="gCO2e", mtype=MeasurementType.carbon_emissions, start=t0, end=t0 + timedelta(seconds=10)
+        value=500.0,
+        unit="gCO2e",
+        mtype=MeasurementType.carbon_emissions,
+        start=t0,
+        end=t0 + timedelta(seconds=10),
     )
     energy = make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
     span = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=10))
@@ -234,7 +238,9 @@ def test_unknown_policy_is_rejected(make_observation, make_span):
 def test_conservation_holds_across_random_windows(make_observation, make_span, t0):
     obs = make_observation(value=333.0, unit="J", start=t0, end=t0 + timedelta(seconds=100))
     spans = [
-        make_span(span_id=f"s{i}", start=t0 + timedelta(seconds=i * 7), end=t0 + timedelta(seconds=i * 7 + 25))
+        make_span(
+            span_id=f"s{i}", start=t0 + timedelta(seconds=i * 7), end=t0 + timedelta(seconds=i * 7 + 25)
+        )
         for i in range(10)
     ]
     records, run = allocate([obs], spans)
@@ -249,9 +255,7 @@ def test_window_filter_limits_observations(make_observation, make_span, t0):
         value=120.0, unit="J", start=t0 + timedelta(seconds=100), end=t0 + timedelta(seconds=110)
     )
     early_span = make_span(span_id="e", start=t0, end=t0 + timedelta(seconds=10))
-    late_span = make_span(
-        span_id="l", start=t0 + timedelta(seconds=100), end=t0 + timedelta(seconds=110)
-    )
+    late_span = make_span(span_id="l", start=t0 + timedelta(seconds=100), end=t0 + timedelta(seconds=110))
     records, run = allocate(
         [early, late],
         [early_span, late_span],
@@ -264,19 +268,30 @@ def test_window_filter_limits_observations(make_observation, make_span, t0):
 
 def test_basis_tiers_are_reported_per_span(make_observation, make_span, t0):
     pod_obs = make_observation(
-        value=30.0, unit="J", start=t0, end=t0 + timedelta(seconds=10),
+        value=30.0,
+        unit="J",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
         target=ResourceIdentity(k8s_pod_name="p1", host_name="h1"),
     )
     host_obs = make_observation(
-        value=70.0, unit="J", source="host.source", start=t0, end=t0 + timedelta(seconds=10),
+        value=70.0,
+        unit="J",
+        source="host.source",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
         target=ResourceIdentity(host_name="h1"),
     )
     pod_span = make_span(
-        span_id="pod", start=t0, end=t0 + timedelta(seconds=10),
+        span_id="pod",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
         resource=ResourceIdentity(k8s_pod_name="p1", host_name="h1", service_name="svc"),
     )
     host_span = make_span(
-        span_id="host", start=t0, end=t0 + timedelta(seconds=10),
+        span_id="host",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
         resource=ResourceIdentity(host_name="h1", service_name="svc"),
     )
     records, run = allocate([pod_obs, host_obs], [pod_span, host_span])

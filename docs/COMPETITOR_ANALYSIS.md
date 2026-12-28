@@ -13,6 +13,7 @@ of TraceCarbon. Several are potential **inputs** to TraceCarbon rather than true
 | **Scaphandre** (v1.0.3) | Host/process power exporter | Host/process | Prometheus/JSON | None | Apache-2.0 | Linux-only; process split is estimated; no trace model. |
 | **Green Metrics Tool** (v5.0) | Measure a containerized scenario | Scenario/container on dedicated host | Web reports, JSON | Energy/carbon metrics per run | AGPL-3.0 | Not live observability; no spans; AGPL. |
 | **Spanergy** (research, arXiv:2607.24902) | Allocate energy to spans | Span slices | Research output | No report product | Research artifact | Research code; not a maintained product; TraceCarbon implements the same policy idea independently. |
+| **Perf Sentinel** (v0.58.2, beta) | Detect performance anti-patterns from OTel data; score them with estimated energy and carbon | Request pattern / finding | Estimates per finding, per-region `co2.total` and `co2.avoidable` | SCI v1.0-style numerator on estimates; no report ledger | AGPL-3.0 | Estimates, not raw measurement windows; no provenance ledger, evidence classes or allocation policy; AGPL-3.0 (no code reuse). See [RESEARCH.md](RESEARCH.md) §6.2. |
 | **Cloud carbon dashboards / FinOps tools** | Cost and aggregate carbon estimates | Account/region/service | Dashboards | Varies; mostly total footprint | Commercial | Usually estimate-based aggregation, not trace-level attribution with evidence classes; often opaque methods. |
 | **Manual spreadsheet** | Any calculation | Whatever you type | Static | Formula only | n/a | No provenance, no reproducibility, easy to relabel estimates as measurements. |
 
@@ -42,8 +43,11 @@ of TraceCarbon. Several are potential **inputs** to TraceCarbon rather than true
 
 ## Positioning decisions
 
-* TraceCarbon is **complementary** to CodeCarbon, Kepler, PowerJoular, Scaphandre and Green
-  Metrics Tool. It imports their exports and never copies GPL/AGPL code. Where a tool is an
+* TraceCarbon is **complementary** to CodeCarbon, Kepler, PowerJoular, Scaphandre, Green
+  Metrics Tool and Perf Sentinel. It imports their exports and never copies GPL/AGPL code.
+  Perf Sentinel is a different job (finding wasteful call patterns and scoring them with
+  estimates), so it is neither a data source nor a replacement; its AGPL-3.0 code is not
+  reused. Where a tool is an
   estimator (CodeCarbon), TraceCarbon says so; where a tool reads hardware counters
   (Kepler, PowerJoular), TraceCarbon keeps the limitations (RAPL zones, sampling gaps,
   shared-host effects).

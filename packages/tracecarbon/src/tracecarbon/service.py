@@ -35,6 +35,8 @@ __all__ = [
     "ingest_observations",
     "list_services",
     "list_traces",
+    "observation_correlation",
+    "observation_coverage",
     "overview",
     "run_allocation",
     "trace_detail",
@@ -129,6 +131,126 @@ def _observation_brief(o: MeasurementObservation) -> dict[str, Any]:
         "target": o.target.model_dump(exclude_none=True),
         "quality_grade": o.quality.grade.value,
         "warnings": o.quality.warnings,
+    }
+
+
+def observation_coverage(
+    obs: MeasurementObservation, observations: list[MeasurementObservation]
+) -> dict[str, Any]:
+    """Describe stored-window coverage and gaps for the observation's exact series.
+
+    The series is every stored observation with the same source, measurement type and
+    target identity. Missing intervals are gaps *between* merged windows of that series.
+    Nothing is claimed before the first or after the last stored window.
+    """
+    target_key = obs.target.model_dump_json()
+    series = sorted(
+        (
+            o
+            for o in observations
+            if o.source == obs.source
+            and o.measurement_type == obs.measurement_type
+            and o.target.model_dump_json() == target_key
+        ),
+        key=lambda o: (o.period_start, o.period_end, o.observation_id),
+    )
+    merged: list[list[datetime]] = []
+    for o in series:
+        if merged and o.period_start <= merged[-1][1]:
+            if o.period_end > merged[-1][1]:
+                merged[-1][1] = o.period_end
+        else:
+            merged.append([o.period_start, o.period_end])
+    gaps: list[dict[str, Any]] = []
+    for (_, previous_end), (next_start, _) in zip(merged, merged[1:], strict=False):
+        if next_start > previous_end:
+            gaps.append(
+                {
+                    "start": previous_end.isoformat(),
+                    "end": next_start.isoformat(),
+                    "duration_seconds": (next_start - previous_end).total_seconds(),
+                    "note": "No stored window of this series covers this interval.",
+                }
+            )
+    max_gaps = 20
+    series_start = series[0].period_start
+    series_end = max(o.period_end for o in series)
+    covered_seconds = sum((end - start).total_seconds() for start, end in merged)
+    elapsed_seconds = max(0.0, (series_end - series_start).total_seconds())
+    missing_seconds = sum(float(g["duration_seconds"]) for g in gaps)
+    return {
+        "series": {
+            "source": obs.source,
+            "measurement_type": obs.measurement_type.value,
+            "target": obs.target.model_dump(exclude_none=True),
+        },
+        "series_observations": len(series),
+        "series_start": series_start.isoformat(),
+        "series_end": series_end.isoformat(),
+        "covered_seconds": covered_seconds,
+        "missing_seconds": missing_seconds,
+        "coverage_ratio": (covered_seconds / elapsed_seconds) if elapsed_seconds > 0 else 1.0,
+        "missing_intervals": gaps[:max_gaps],
+        "missing_intervals_total": len(gaps),
+        "missing_intervals_truncated": len(gaps) > max_gaps,
+        "note": (
+            "Missing intervals are gaps between consecutive stored windows with the same source, "
+            "measurement type and exact target. Nothing is known about time before the first or after "
+            "the last stored window; a gap in this ledger is not proof that no energy was used."
+        ),
+    }
+
+
+def observation_correlation(db: Database, obs: MeasurementObservation) -> dict[str, Any]:
+    """Find traces whose spans correlate with (or are ambiguous because of) this observation."""
+    observations = db.all_observations()
+    spans = db.all_spans()
+    spans_by_trace: dict[str, list[SpanRecord]] = defaultdict(list)
+    for span in spans:
+        spans_by_trace[span.trace_id].append(span)
+    correlated_spans = 0
+    ambiguous_spans = 0
+    by_trace: dict[str, dict[str, Any]] = {}
+    for span in spans:
+        corr = correlate_span(span, observations)
+        if any(m.observation_id == obs.observation_id for m in corr.matches):
+            correlated_spans += 1
+            group = spans_by_trace[span.trace_id]
+            roots = [s for s in group if s.parent_span_id is None]
+            root = min(roots or group, key=lambda s: (s.start_time, s.span_id))
+            entry = by_trace.get(span.trace_id)
+            if entry is None:
+                entry = {
+                    "trace_id": span.trace_id,
+                    "root_name": root.name,
+                    "root_service": root.service_name,
+                    "start_time": min(s.start_time for s in group).isoformat(),
+                    "end_time": max(s.end_time for s in group).isoformat(),
+                    "span_count": len(group),
+                    "services": sorted({s.service_name for s in group}),
+                    "correlated_spans": 0,
+                }
+                by_trace[span.trace_id] = entry
+            entry["correlated_spans"] += 1
+        elif (
+            corr.status == CorrelationStatus.ambiguous
+            and obs.observation_id in corr.candidate_observation_ids
+        ):
+            ambiguous_spans += 1
+    ordered = sorted(by_trace.values(), key=lambda t: (t["start_time"], t["trace_id"]), reverse=True)
+    max_traces = 20
+    return {
+        "correlated_spans": correlated_spans,
+        "ambiguous_spans": ambiguous_spans,
+        "traces_total": len(ordered),
+        "traces": ordered[:max_traces],
+        "traces_truncated": len(ordered) > max_traces,
+        "note": (
+            "Spans listed here currently correlate with this observation under the stored-data rules "
+            "(strongest shared identity tier, half-open time overlap, no competing observation). "
+            "Correlation is derived on demand and is not stored evidence. Ambiguous spans have this "
+            "observation as a candidate but no single winner."
+        ),
     }
 
 
@@ -233,9 +355,8 @@ def allocation_summary(
         out["window_start"] = min(r.window_start for r in related_runs).isoformat()
         out["window_end"] = max(r.window_end for r in related_runs).isoformat()
         out["unattributed_joules_total"] = sum(r.unattributed_joules_total for r in related_runs)
-        out["conservation_ratio"] = (
-            sum(r.allocated_joules_total for r in related_runs)
-            / max(sum(r.matched_observation_joules for r in related_runs), 1e-12)
+        out["conservation_ratio"] = sum(r.allocated_joules_total for r in related_runs) / max(
+            sum(r.matched_observation_joules for r in related_runs), 1e-12
         )
     return out
 
@@ -251,11 +372,15 @@ def overview(db: Database) -> dict[str, Any]:
         "MIN(start_time) AS mn, MAX(end_time) AS mx FROM spans"
     ).fetchone()
     error_spans = int(
-        db.conn.execute("SELECT COUNT(*) AS c FROM spans WHERE status_code = 'STATUS_CODE_ERROR'").fetchone()["c"]
+        db.conn.execute("SELECT COUNT(*) AS c FROM spans WHERE status_code = 'STATUS_CODE_ERROR'").fetchone()[
+            "c"
+        ]
     )
 
     observations = db.all_observations()
-    obs_by_class: dict[str, dict[str, float]] = defaultdict(lambda: {"count": 0.0, "joules": 0.0, "carbon_g": 0.0})
+    obs_by_class: dict[str, dict[str, float]] = defaultdict(
+        lambda: {"count": 0.0, "joules": 0.0, "carbon_g": 0.0}
+    )
     sources: dict[str, dict[str, Any]] = {}
     for o in observations:
         cls = o.evidence_class.value if o.evidence_class else "unknown"
@@ -312,7 +437,9 @@ def overview(db: Database) -> dict[str, Any]:
             "observations": len(observations),
             "sci_reports": int(sci_row["c"] or 0),
             "sci_reports_complete": int(sci_row["complete"] or 0),
-            "allocation_runs": int(db.conn.execute("SELECT COUNT(*) AS c FROM allocation_runs").fetchone()["c"]),
+            "allocation_runs": int(
+                db.conn.execute("SELECT COUNT(*) AS c FROM allocation_runs").fetchone()["c"]
+            ),
             "allocations": int(db.conn.execute("SELECT COUNT(*) AS c FROM allocations").fetchone()["c"]),
         },
         "time_range": {
@@ -321,7 +448,12 @@ def overview(db: Database) -> dict[str, Any]:
         },
         "observations_by_evidence_class": {k: dict(v) for k, v in sorted(obs_by_class.items())},
         "sources": [
-            {**v, "evidence_classes": sorted(v["evidence_classes"]), "measurement_types": sorted(v["measurement_types"]), "latest_period_end": v["latest_period_end"].isoformat() if v["latest_period_end"] else None}
+            {
+                **v,
+                "evidence_classes": sorted(v["evidence_classes"]),
+                "measurement_types": sorted(v["measurement_types"]),
+                "latest_period_end": v["latest_period_end"].isoformat() if v["latest_period_end"] else None,
+            }
             for v in sorted(sources.values(), key=lambda x: x["source"])
         ],
         "synthetic_data_present": synthetic_present,
@@ -359,7 +491,9 @@ def list_services(
     for s in spans:
         by_service[s.service_name].append(s)
 
-    alloc_by_service: dict[str, dict[str, float]] = defaultdict(lambda: {"joules": 0.0, "spans": 0.0, "allocations": 0.0})
+    alloc_by_service: dict[str, dict[str, float]] = defaultdict(
+        lambda: {"joules": 0.0, "spans": 0.0, "allocations": 0.0}
+    )
     for row in db.conn.execute(
         "SELECT service_name, SUM(allocated_joules) AS j, COUNT(DISTINCT span_id) AS s, COUNT(*) AS c "
         "FROM allocations GROUP BY service_name"
@@ -388,7 +522,9 @@ def list_services(
         out.append(
             {
                 "service_name": service,
-                "service_namespace": next((s.resource.service_namespace for s in group if s.resource.service_namespace), None),
+                "service_namespace": next(
+                    (s.resource.service_namespace for s in group if s.resource.service_namespace), None
+                ),
                 "spans": len(group),
                 "traces": len({s.trace_id for s in group}),
                 "errors": errors,
@@ -418,7 +554,9 @@ def list_services(
 
 
 def _trace_alloc_totals(db: Database) -> dict[str, float]:
-    rows = db.conn.execute("SELECT trace_id, SUM(allocated_joules) AS j FROM allocations GROUP BY trace_id").fetchall()
+    rows = db.conn.execute(
+        "SELECT trace_id, SUM(allocated_joules) AS j FROM allocations GROUP BY trace_id"
+    ).fetchall()
     return {r["trace_id"]: float(r["j"] or 0.0) for r in rows}
 
 

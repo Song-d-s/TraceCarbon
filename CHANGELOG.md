@@ -35,3 +35,21 @@ All notable changes to TraceCarbon are documented here. The format follows
   exempt) and the `TRACECARBON_MAX_IMPORT_BYTES` import cap in both API and CLI.
 * Test suite covering units, schemas, OTLP, correlation, allocation, SCI, adapters,
   storage, demo, API, CLI and browser UI/accessibility checks.
+* Configurable redaction: `TRACECARBON_REDACT_PATTERNS` adds literal (never regex)
+  case-insensitive key substrings to drop, and `TRACECARBON_EXTRA_SPAN_ATTRIBUTES` extends
+  the span attribute allow-list. Both are also arguments to `create_app(...)`.
+* Measurement detail now includes two read-only projections: `coverage` (merged half-open
+  windows of the same source, type and exact target; internal gaps only, capped at 20 with
+  totals) and `correlation` (traces currently correlating with the observation, ambiguous
+  candidates counted, up to 20 traces). The Measurements UI renders a gap notice and
+  clickable correlated-trace links.
+* `GET /api/v1/allocations/{allocation_id}` returns one stored allocation record.
+* Adapter `sample_command`s for CodeCarbon, Kepler, PowerJoular and generic JSON now import
+  cleanly with each adapter's own id; a regression test runs every available one.
+* Research addendum covering cloud carbon interfaces (AWS, Azure, GCP), prior art
+  (Perf Sentinel), upstream activity, licence rationale and an explicit proceed decision.
+* Security documentation for data retention/deletion, redaction configuration and
+  least-privilege permissions for measurement agents.
+* Integration / measurement-source issue template; CI format gate (`ruff format --check`)
+  and a Trivy container image scan for fixable HIGH/CRITICAL vulnerabilities (configured;
+  the Docker job has not yet run on GitHub).

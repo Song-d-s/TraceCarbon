@@ -54,9 +54,7 @@ def _span_is_container_scoped(res: ResourceIdentity) -> bool:
     return bool(res.container_id or res.k8s_pod_name)
 
 
-def identity_basis(
-    span_res: ResourceIdentity, target: ResourceIdentity
-) -> tuple[CorrelationBasis, str]:
+def identity_basis(span_res: ResourceIdentity, target: ResourceIdentity) -> tuple[CorrelationBasis, str]:
     """Return the strongest identity basis linking a span resource to an observation target.
 
     Returns ``(CorrelationBasis.none, reason)`` when identity does not match.

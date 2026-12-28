@@ -315,6 +315,47 @@ export interface MeasurementObservation {
   created_at: string;
 }
 
+export interface ObservationCoverageGap {
+  start: string;
+  end: string;
+  duration_seconds: number;
+  note: string;
+}
+
+export interface ObservationCoverage {
+  series: { source: string; measurement_type: string; target: ResourceIdentity };
+  series_observations: number;
+  series_start: string;
+  series_end: string;
+  covered_seconds: number;
+  missing_seconds: number;
+  coverage_ratio: number;
+  missing_intervals: ObservationCoverageGap[];
+  missing_intervals_total: number;
+  missing_intervals_truncated: boolean;
+  note: string;
+}
+
+export interface ObservationCorrelationTrace {
+  trace_id: string;
+  root_name: string;
+  root_service: string;
+  start_time: string;
+  end_time: string;
+  span_count: number;
+  services: string[];
+  correlated_spans: number;
+}
+
+export interface ObservationCorrelation {
+  correlated_spans: number;
+  ambiguous_spans: number;
+  traces_total: number;
+  traces: ObservationCorrelationTrace[];
+  traces_truncated: boolean;
+  note: string;
+}
+
 export interface MeasurementDetail extends MeasurementObservation {
   derived_scalar: {
     label: string;
@@ -322,6 +363,8 @@ export interface MeasurementDetail extends MeasurementObservation {
     unit: string;
     derivation: string;
   } | null;
+  coverage?: ObservationCoverage;
+  correlation?: ObservationCorrelation;
 }
 
 export interface MeasurementsResponse {

@@ -265,6 +265,49 @@ const OBSERVATION: MeasurementDetail = {
     unit: 'J',
     derivation: 'power × window duration',
   },
+  coverage: {
+    series: {
+      source: 'synthetic.fixture',
+      measurement_type: 'power',
+      target: { container_id: 'ctr-storefront-01', host_name: 'demo-host' },
+    },
+    series_observations: 3,
+    series_start: '2026-03-01T12:00:00Z',
+    series_end: '2026-03-01T12:20:00Z',
+    covered_seconds: 900,
+    missing_seconds: 300,
+    coverage_ratio: 0.75,
+    missing_intervals: [
+      {
+        start: '2026-03-01T12:10:00Z',
+        end: '2026-03-01T12:15:00Z',
+        duration_seconds: 300,
+        note: 'No stored window of this series covers this interval.',
+      },
+    ],
+    missing_intervals_total: 1,
+    missing_intervals_truncated: false,
+    note: 'Missing intervals are gaps between consecutive stored windows with the same source, measurement type and exact target.',
+  },
+  correlation: {
+    correlated_spans: 2,
+    ambiguous_spans: 1,
+    traces_total: 1,
+    traces: [
+      {
+        trace_id: 'a'.repeat(32),
+        root_name: 'POST /checkout',
+        root_service: 'storefront',
+        start_time: '2026-03-01T12:00:00Z',
+        end_time: '2026-03-01T12:00:01Z',
+        span_count: 3,
+        services: ['storefront'],
+        correlated_spans: 2,
+      },
+    ],
+    traces_truncated: false,
+    note: 'Spans listed here currently correlate with this observation under the stored-data rules.',
+  },
 };
 
 const MEASUREMENTS: MeasurementsResponse = {
@@ -494,6 +537,14 @@ describe('Measurements page', () => {
     expect(within(detail).getByText('Derived scalar · computed, not reported')).toBeInTheDocument();
     expect(within(detail).getAllByText('Synthetic fixture').length).toBeGreaterThan(0);
     expect(within(detail).getByText('power × window duration')).toBeInTheDocument();
+    expect(within(detail).getByRole('heading', { name: 'Coverage · same source, type and target' })).toBeInTheDocument();
+    expect(within(detail).getByText('1 missing interval')).toBeInTheDocument();
+    expect(within(detail).getByText(/300 s uncovered|uncovered/)).toBeInTheDocument();
+    expect(within(detail).getByText('75.0%')).toBeInTheDocument();
+    expect(within(detail).getByRole('heading', { name: 'Correlated traces · derived on demand' })).toBeInTheDocument();
+    const traceLink = within(detail).getByRole('link', { name: 'POST /checkout' });
+    expect(traceLink).toHaveAttribute('href', `#/traces/${'a'.repeat(32)}`);
+    expect(within(detail).getByText(/1 more span is ambiguous/)).toBeInTheDocument();
   });
 });
 

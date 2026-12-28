@@ -168,7 +168,15 @@ curl.exe -s -X POST http://127.0.0.1:8420/api/v1/allocations/run `
   -H "Content-Type: application/json" -d "{}"
 curl.exe -s "http://127.0.0.1:8420/api/v1/traces?limit=5"
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/summary?service=storefront"
+# after reading the allocation_id from the run response:
+curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/<allocation_id>"
+# measurement detail adds read-only coverage gaps and correlated traces:
+curl.exe -s "http://127.0.0.1:8420/api/v1/measurements/<observation_id>"
 ```
+
+On a measurement detail, `coverage` reports missing intervals only between stored windows
+of the same source, type and exact target, and `correlation` lists traces that currently
+match under the correlation rules (both are computed on demand, not stored evidence).
 
 ## 5. SCI calculations
 

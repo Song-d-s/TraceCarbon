@@ -124,7 +124,9 @@ def calculate_sci(request: SCICalculationRequest) -> SCIReport:
     if energy_kwh is not None and energy_kwh == 0:
         warnings.append("Energy (E) is 0 kWh; any result will reflect embodied emissions only.")
     if intensity is not None and intensity == 0:
-        warnings.append("Carbon intensity (I) is 0 gCO2e/kWh; operational emissions will be zero by construction.")
+        warnings.append(
+            "Carbon intensity (I) is 0 gCO2e/kWh; operational emissions will be zero by construction."
+        )
 
     # De-duplicate identical warnings while preserving order.
     warnings = list(dict.fromkeys(warnings))
@@ -272,7 +274,11 @@ def report_to_markdown(report: SCIReport) -> str:
     lines.append("")
     lines.append("| Input | Value | Normalized | Evidence class | Source |")
     lines.append("|---|---|---|---|---|")
-    for key, label in (("energy", "Energy (E)"), ("carbon_intensity", "Carbon intensity (I)"), ("embodied", "Embodied (M)")):
+    for key, label in (
+        ("energy", "Energy (E)"),
+        ("carbon_intensity", "Carbon intensity (I)"),
+        ("embodied", "Embodied (M)"),
+    ):
         value = getattr(r, key)
         if value is None:
             lines.append(f"| {label} | missing | — | — | — |")

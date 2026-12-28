@@ -25,7 +25,8 @@ never overstating what a number means. Contributions are reviewed with that in m
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[api,demo,dev]"
 .\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check packages tests
+.\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
+.\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
 ```
 
@@ -43,7 +44,8 @@ Before opening a pull request:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m ruff check packages tests apps
+.\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
+.\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
 cd apps/web; npm run lint; npm run build; npm test -- --run
 ```

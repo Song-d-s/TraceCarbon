@@ -28,6 +28,39 @@ Every observation carries its source, unit, time window, method, quality grade, 
 and raw reference. Missing SCI inputs produce `status: "incomplete"` and **no result** —
 TraceCarbon does not invent values.
 
+## Architecture
+
+TraceCarbon is one Python package (`tracecarbon`), one SQLite ledger and four entry points:
+CLI, FastAPI API + OTLP receiver, a deterministic allocation/SCI engine, and a static React
+UI served by the API.
+
+```text
+OTel SDK / Collector ──OTLP/HTTP──▶ POST /v1/traces ─┐
+Measurement exports ──CLI import / POST /import ─────┤──▶ redaction + adapters ──▶ SQLite ledger
+                                                     │     spans · observations · allocation_runs
+                                                     │     allocations · sci_reports · migrations
+                                                     ▼
+                              correlation (on demand) ──▶ allocation policy ──▶ SCI engine
+                                                     │
+                             REST /api/v1/* ──▶ React UI · Markdown / JSON exports
+```
+
+* **Core** (`units.py`, `schemas.py`, `correlation.py`, `allocation.py`, `sci.py`) is
+  deterministic and framework-free, so the rules are testable without a server.
+* **Ingestion**: `otlp.py` decodes real OTLP protobuf/JSON and applies the redaction policy
+  before storage; `adapters/` maps source formats to labelled `MeasurementObservation`
+  records, rejecting malformed rows rather than guessing.
+* **Storage**: SQLite in WAL mode with tracked migrations; one short-lived connection per
+  API request.
+* **API and UI**: versioned REST under `/api/v1`, OTLP at `/v1/traces`, OpenAPI at `/docs`,
+  and the built React app at `/`. The API never calls out to a grid, cloud or telemetry
+  service.
+* **Deployment**: local Python process, or Docker Compose with an OpenTelemetry Collector,
+  synthetic demo service and a demo-measurements feeder.
+
+Full component boundaries, trust boundaries and data flow are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Quick start (local, Python 3.11+)
 
 ```powershell
@@ -82,8 +115,10 @@ curl.exe -s -X POST http://127.0.0.1:8420/v1/traces `
 Span and resource attributes are allow-listed by default; sensitive key patterns
 (`password`, `token`, `authorization`, `cookie`, `api_key`, …) are always dropped and values
 are truncated to 512 characters. `TRACECARBON_STORE_ALL_ATTRIBUTES=true` stores other
-non-sensitive attributes. Redaction is heuristic defence in depth — configure redaction in
-your SDK/Collector too.
+non-sensitive attributes. `TRACECARBON_REDACT_PATTERNS` adds literal key substrings to drop,
+and `TRACECARBON_EXTRA_SPAN_ATTRIBUTES` extends the span allow-list. Redaction is heuristic
+defence in depth — configure redaction in your SDK/Collector too. See
+[.env.example](.env.example) and [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Importing measurement sources
 
@@ -176,15 +211,18 @@ docker compose up --build
 Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
 `traces/{trace_id}`, `measurements`, `measurements/{observation_id}`,
 `correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
-`allocations/summary`, `import`, `sci/calculate`, `sci/reports`,
-`sci/reports/{report_id}`, `sci/reports/{report_id}/export`. OTLP/HTTP is received at
-`POST /v1/traces`; OpenAPI is served at `/openapi.json` and `/docs`.
+`allocations/summary`, `allocations/{allocation_id}`, `import`, `sci/calculate`,
+`sci/reports`, `sci/reports/{report_id}`, `sci/reports/{report_id}/export`. OTLP/HTTP is
+received at `POST /v1/traces`; OpenAPI is served at `/openapi.json` and `/docs`. Measurement
+detail responses include series coverage gaps and correlated traces derived from the stored
+ledger.
 
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 139 tests
-.\.venv\Scripts\python.exe -m ruff check packages tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 145 tests
+.\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
+.\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
 
 cd apps\web
@@ -196,7 +234,8 @@ Python tests use deterministic synthetic fixtures only — no live hardware, gri
 network. The browser check visits all seven routes at desktop and mobile sizes, exercises
 filtering, span selection, allocation, measurement detail and the incomplete/complete SCI
 flow, and fails on console errors or serious/critical axe violations. CI also runs
-`pip-audit`, `npm audit` and a Docker job. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+`ruff format --check`, `pip-audit`, `npm audit`, `docker build` with a Trivy image scan,
+and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Documentation
 
@@ -220,6 +259,22 @@ flow, and fails on console errors or serious/critical axe violations. CI also ru
 - Scaphandre, Green Metrics Tool and Spanergy adapters are planned, not implemented.
 - Browser check verified with Microsoft Edge on Windows; other browsers are not exercised
   by the scripted check.
+
+## Roadmap
+
+Priorities, not promises or dates. The current state and open risks are in
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
+* **Now (v0.1.x):** execute the Docker build and Compose stack on a real daemon; run the CI
+  workflow (including the Trivy image scan) on a pushed repository; add a Scaphandre
+  Prometheus adapter and a Kepler HTTP snapshot fetcher; broaden browser checks.
+* **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
+  same conservation checks; per-service multi-window allocation summaries; optional
+  token/auth for the API; CSV export of observations and allocations; operator retention
+  tooling (prune by age) so deletion does not require SQLite commands.
+* **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
+  status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
+  separate from measurement evidence.
 
 ## Contributing and license
 

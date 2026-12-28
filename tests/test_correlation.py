@@ -11,9 +11,7 @@ from tracecarbon.schemas import (
 
 
 def test_identity_basis_prefers_container(make_target, make_observation):
-    span_res = ResourceIdentity(
-        container_id="c1", host_name="h1", k8s_pod_name="p1", service_name="svc"
-    )
+    span_res = ResourceIdentity(container_id="c1", host_name="h1", k8s_pod_name="p1", service_name="svc")
     basis, _ = identity_basis(span_res, make_target())
     assert basis == CorrelationBasis.container_id
 
@@ -38,7 +36,10 @@ def test_identity_basis_pod_then_host_then_service(make_observation):
     assert identity_basis(ResourceIdentity(host_name="h1"), host_target)[0] == CorrelationBasis.host_name
     assert identity_basis(ResourceIdentity(host_name="h2"), host_target)[0] == CorrelationBasis.none
     service_target = ResourceIdentity(service_name="svc")
-    assert identity_basis(ResourceIdentity(service_name="svc"), service_target)[0] == CorrelationBasis.service_name
+    assert (
+        identity_basis(ResourceIdentity(service_name="svc"), service_target)[0]
+        == CorrelationBasis.service_name
+    )
     assert identity_basis(ResourceIdentity(service_name="other"), service_target)[0] == CorrelationBasis.none
 
 
@@ -63,7 +64,9 @@ def test_host_level_observation_matching_container_span_is_coarse(make_target):
 
 
 def test_half_open_window_overlap(t0):
-    ok, overlap, _ = windows_overlap(t0, t0 + timedelta(seconds=10), t0 + timedelta(seconds=10), t0 + timedelta(seconds=20))
+    ok, overlap, _ = windows_overlap(
+        t0, t0 + timedelta(seconds=10), t0 + timedelta(seconds=10), t0 + timedelta(seconds=20)
+    )
     assert not ok and overlap == 0.0
     ok, overlap, fraction = windows_overlap(
         t0 + timedelta(seconds=5), t0 + timedelta(seconds=15), t0, t0 + timedelta(seconds=20)
@@ -72,7 +75,9 @@ def test_half_open_window_overlap(t0):
     # zero-duration span is a point inside the half-open window
     ok, _, _ = windows_overlap(t0, t0, t0, t0 + timedelta(seconds=20))
     assert ok
-    ok, _, _ = windows_overlap(t0 + timedelta(seconds=20), t0 + timedelta(seconds=20), t0, t0 + timedelta(seconds=20))
+    ok, _, _ = windows_overlap(
+        t0 + timedelta(seconds=20), t0 + timedelta(seconds=20), t0, t0 + timedelta(seconds=20)
+    )
     assert not ok
 
 
@@ -86,9 +91,7 @@ def test_correlate_span_happy_path_and_unmatched(make_span, make_observation, t0
     assert result.matches[0].overlap_seconds == pytest.approx(2.0)
     assert result.matches[0].evidence_class.value == "measured"
 
-    outside = make_span(
-        span_id="s2", start=t0 + timedelta(seconds=70), end=t0 + timedelta(seconds=72)
-    )
+    outside = make_span(span_id="s2", start=t0 + timedelta(seconds=70), end=t0 + timedelta(seconds=72))
     result = correlate_span(outside, [obs])
     assert result.status == CorrelationStatus.unmatched
     assert "overlap" in result.reason
@@ -102,9 +105,7 @@ def test_correlate_span_happy_path_and_unmatched(make_span, make_observation, t0
     assert correlate_span(other, [obs]).status == CorrelationStatus.unmatched
 
 
-def test_correlate_span_ambiguous_when_overlapping_same_source_observations(
-    make_span, make_observation, t0
-):
+def test_correlate_span_ambiguous_when_overlapping_same_source_observations(make_span, make_observation, t0):
     a = make_observation(start=t0, end=t0 + timedelta(seconds=60))
     b = make_observation(start=t0 + timedelta(seconds=30), end=t0 + timedelta(seconds=90))
     span = make_span(start=t0 + timedelta(seconds=35), end=t0 + timedelta(seconds=40))
@@ -114,9 +115,7 @@ def test_correlate_span_ambiguous_when_overlapping_same_source_observations(
     assert "double count" in result.reason
 
 
-def test_correlate_span_allows_non_overlapping_consecutive_observations(
-    make_span, make_observation, t0
-):
+def test_correlate_span_allows_non_overlapping_consecutive_observations(make_span, make_observation, t0):
     a = make_observation(start=t0, end=t0 + timedelta(seconds=60))
     b = make_observation(start=t0 + timedelta(seconds=60), end=t0 + timedelta(seconds=120))
     span = make_span(start=t0 + timedelta(seconds=59), end=t0 + timedelta(seconds=62))
@@ -139,7 +138,9 @@ def test_correlate_span_does_not_use_ambiguous_weak_basis_when_stronger_matches(
 
 
 def test_correlate_span_service_only_is_weak_and_warned(make_span, make_observation, t0):
-    obs = make_observation(target=ResourceIdentity(service_name="svc"), start=t0, end=t0 + timedelta(seconds=60))
+    obs = make_observation(
+        target=ResourceIdentity(service_name="svc"), start=t0, end=t0 + timedelta(seconds=60)
+    )
     span = make_span(start=t0 + timedelta(seconds=1), end=t0 + timedelta(seconds=2))
     result = correlate_span(span, [obs])
     assert result.status == CorrelationStatus.correlated

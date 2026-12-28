@@ -23,9 +23,13 @@ def _kv(key: str, value):
     if isinstance(value, float):
         return KeyValue(key=key, value=AnyValue(double_value=value))
     if isinstance(value, list):
-        return KeyValue(key=key, value=AnyValue(array_value=ArrayValue(values=[_kv("", v).value for v in value])))
+        return KeyValue(
+            key=key, value=AnyValue(array_value=ArrayValue(values=[_kv("", v).value for v in value]))
+        )
     if isinstance(value, dict):
-        return KeyValue(key=key, value=AnyValue(kvlist_value=KeyValueList(values=[_kv(k, v) for k, v in value.items()])))
+        return KeyValue(
+            key=key, value=AnyValue(kvlist_value=KeyValueList(values=[_kv(k, v) for k, v in value.items()]))
+        )
     return KeyValue(key=key, value=AnyValue(string_value=str(value)))
 
 
@@ -130,7 +134,12 @@ def test_sensitive_resource_attributes_are_not_persisted():
 
 def test_span_attribute_allowlist_and_sensitive_keys():
     root, child = parse_otlp_request(build_request().SerializeToString(), "application/x-protobuf")
-    assert set(root.attributes) == {"http.request.method", "http.route", "http.response.status_code", "tracecarbon.workload"}
+    assert set(root.attributes) == {
+        "http.request.method",
+        "http.route",
+        "http.response.status_code",
+        "tracecarbon.workload",
+    }
     assert "custom.cart_id" not in root.attributes
     assert "user.email" not in root.attributes
     assert "authorization" not in root.attributes
@@ -151,7 +160,9 @@ def test_store_all_attributes_still_drops_secrets():
 
 
 def test_extra_sensitive_patterns_and_custom_allowlist():
-    policy = RedactionPolicy(allowlist=frozenset({"custom.cart_id", "custom.debug"}), extra_sensitive_patterns=[r"cart[_.-]?id"])
+    policy = RedactionPolicy(
+        allowlist=frozenset({"custom.cart_id", "custom.debug"}), extra_sensitive_patterns=[r"cart[_.-]?id"]
+    )
     root, child = parse_otlp_request(build_request().SerializeToString(), "application/x-protobuf", policy)
     assert root.attributes == {}
     assert child.attributes == {"custom.debug": True}

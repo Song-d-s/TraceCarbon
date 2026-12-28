@@ -28,16 +28,16 @@ The editable install needs `README.md` to exist (Hatchling reads it).
 |---|---|
 | Run all Python tests | `.\.venv\Scripts\python.exe -m pytest -q` |
 | Run with coverage | `.\.venv\Scripts\python.exe -m pytest --cov=tracecarbon --cov-report=term-missing` |
-| Lint | `.\.venv\Scripts\python.exe -m ruff check packages tests` |
-| Format check | `.\.venv\Scripts\python.exe -m ruff format --check packages tests` |
+| Lint | `.\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements` |
+| Format check | `.\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` |
 | Type check | `.\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src` |
 | Run API + UI | `.\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db` |
 | Seed synthetic demo | `.\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset` |
 | List adapters | `.\.venv\Scripts\tracecarbon.exe adapters` |
 | Storage status | `.\.venv\Scripts\tracecarbon.exe status --db data/tracecarbon.db` |
 
-`ruff format --check` is a goal rather than a gate in CI at the moment; run it before
-large pull requests or format the files you touched.
+`ruff format --check` is enforced in CI over the same paths as `ruff check`. Run
+`.\.venv\Scripts\python.exe -m ruff format <paths>` before opening a pull request.
 
 ## Web UI (`apps/web`)
 
@@ -81,6 +81,8 @@ controls, checks the synthetic banner and saves screenshots to `docs/screenshots
 |---|---|---|
 | `TRACECARBON_DB` | `data/tracecarbon.db` | SQLite path used by `create_app` / `tracecarbon serve` (the `--db` flag on the CLI takes precedence when passed) |
 | `TRACECARBON_STORE_ALL_ATTRIBUTES` | unset | `1`/`true`/`yes` stores non-sensitive span and resource attributes beyond the allow-lists. Sensitive key patterns are still dropped. |
+| `TRACECARBON_REDACT_PATTERNS` | unset | Comma-separated literal, case-insensitive key substrings to drop from span and resource attributes (escaped, never treated as regex). Applied in addition to built-in patterns. |
+| `TRACECARBON_EXTRA_SPAN_ATTRIBUTES` | unset | Comma-separated extra span attribute keys to keep beyond the built-in allow-list (lower-cased). Resource attributes are not extended. |
 | `TRACECARBON_MAX_IMPORT_BYTES` | `26214400` (25 MiB) | Maximum measurement snapshot size accepted by the API and the CLI `import` command |
 
 An `.env.example` documents these values; nothing loads `.env` automatically except your
@@ -90,7 +92,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (139 tests at the v0.1.0 build)
+tests/                                  pytest suite (145 tests at the v0.1.0 build)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config
@@ -106,9 +108,12 @@ screenshots/                            Working screenshots (docs/screenshots ho
 `.github/workflows/ci.yml` runs on pushes to `main` and pull requests:
 
 * **python** matrix (Ubuntu/Windows × Python 3.11/3.12): install extras, `ruff check`,
-  `mypy`, `pytest` with coverage threshold 75 %, `pip-audit --skip-editable`.
+  `ruff format --check`, `mypy`, `pytest` with coverage threshold 75 %,
+  `pip-audit --skip-editable`.
 * **web**: `npm ci`, lint, Vitest, build, `npm audit --audit-level=high`, upload dist.
-* **docker**: `docker build -t tracecarbon:ci .` and `docker compose config --quiet`.
+* **docker**: `docker build -t tracecarbon:ci .`, a Trivy image scan failing on fixable
+  HIGH/CRITICAL OS or library vulnerabilities (`aquasecurity/trivy-action@v0.36.0`), and
+  `docker compose config --quiet`.
 * **dependency-review** on pull requests.
 
 `.github/workflows/release.yml` runs on `v*.*.*` tags: builds sdist/wheel, builds the web

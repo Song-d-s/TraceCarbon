@@ -128,9 +128,7 @@ def allocate(
 ) -> tuple[list[AllocationRecord], AllocationRun]:
     """Run the allocation policy and return ``(records, run)``."""
     if policy != POLICY_ID:
-        raise AllocationPolicyError(
-            f"unknown allocation policy {policy!r}; supported: {POLICY_ID}"
-        )
+        raise AllocationPolicyError(f"unknown allocation policy {policy!r}; supported: {POLICY_ID}")
 
     run_id = new_id("alr")
     computed_at = utcnow()
@@ -322,7 +320,9 @@ def allocate(
                     basis=ALLOCATION_BASIS,
                     inputs={
                         "observation_source": obs.source,
-                        "observation_evidence_class": (obs.evidence_class.value if obs.evidence_class else None),
+                        "observation_evidence_class": (
+                            obs.evidence_class.value if obs.evidence_class else None
+                        ),
                         "observation_window_seconds": window_len,
                         "observation_energy_joules": energy,
                         "observation_power_watts": energy / window_len,

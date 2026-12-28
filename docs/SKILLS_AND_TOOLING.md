@@ -35,15 +35,15 @@ They were not simulated or claimed as used; equivalent discipline was applied di
 |---|---|---|
 | Python | 3.11.9 in `.venv` | Runtime. |
 | Node.js / npm | v26.13.0 / 12.2.2 | Web UI build and tests. |
-| pytest | dev extra | Core, API, CLI and demo tests (`139` at last check; see [PROJECT_STATUS.md](PROJECT_STATUS.md)). |
-| ruff | dev extra | Lint (`E,F,I,B,UP,SIM`, with `B008`, `E501`, `UP042` ignored and documented in `pyproject.toml`). |
+| pytest | dev extra | Core, API, CLI and demo tests (`145` at last check; see [PROJECT_STATUS.md](PROJECT_STATUS.md)). |
+| ruff | dev extra | Lint (`E,F,I,B,UP,SIM`, with `B008`, `E501`, `UP042` ignored and documented in `pyproject.toml`) and formatting; `ruff format --check` is a CI gate. |
 | mypy | dev extra | Strict-ish typing of `packages/tracecarbon/src` (clean at last check). |
 | Hatchling | build backend | Packaging; `README.md` must exist for editable install/build. |
 | FastAPI `TestClient` | api extra + httpx | In-process API tests. |
 | Vite + React + TypeScript | web | `apps/web`. |
 | Vitest + Testing Library | web | Component tests. |
 | Playwright | UI check harness | Headless Edge/Chrome against the running app, screenshots and axe-core accessibility scan. |
-| Docker CLI | present, **daemon not running** at the time of building | Dockerfile/Compose were written and statically reviewed, but container build/run could not be executed locally. CI defines `docker build` and `docker compose config`. |
+| Docker CLI | present, **daemon not running** at the time of building | Dockerfile/Compose were written and statically reviewed, but container build/run could not be executed locally. CI defines `docker build`, a Trivy image scan and `docker compose config`. |
 | Git | not initialised at start | Repository was not a git repo when work began; initialisation is performed separately. |
 
 ## Web research method

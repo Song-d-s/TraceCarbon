@@ -156,6 +156,21 @@ holds the complete `SCIReport`:
   normalized, missing inputs, warnings, steps, emissions, result). `created_at`,
   `report_id` and the hash itself are excluded, so identical inputs produce the same hash.
 
+## Derived read-only projections (not stored)
+
+Some API responses add values computed from the stored ledger at request time. They are
+clearly separate from stored evidence and change when new spans or observations arrive:
+
+| Where | Field | Rule |
+|---|---|---|
+| `GET /api/v1/measurements/{observation_id}` | `derived_scalar` | Power × window duration (or the equivalent single-window derivation) for the allocation engine; labelled computed, never written to `observations` |
+| `GET /api/v1/measurements/{observation_id}` | `coverage` | Windows of the same source, measurement type and exact target JSON are merged as half-open intervals. Gaps are reported only *between* the first and last stored window; nothing is claimed before or after them. `missing_intervals` is capped at 20 with `missing_intervals_total` and `missing_intervals_truncated` |
+| `GET /api/v1/measurements/{observation_id}` | `correlation` | Spans currently matching this observation under the correlation rules, grouped into up to 20 recent traces (`traces_truncated`); spans for which this observation is only an ambiguous candidate are counted separately (`ambiguous_spans`) |
+| `GET /api/v1/allocations/{allocation_id}` | — | Returns one stored `AllocationRecord`; `404` when unknown |
+
+The underlying tables (`observations`, `allocations`, `sci_reports`, …) never contain
+these projections.
+
 ## Units
 
 | Dimension | Base unit | Supported units (examples) |

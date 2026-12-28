@@ -34,10 +34,21 @@ default: the mapped identity attributes (`service.*`, `host.*`, `container.*`, `
 `telemetry.auto.version` and `demo.data` (demo marker).
 
 **Always dropped.** Regardless of allow-list mode, keys matching sensitive patterns are
-removed: password/passwd, secret, token, api key, authorization, cookie, session id,
-credit card, email, `set-cookie`, private key. Keys are lower-cased and checked for these
+removed: password/passwd, secret, token, api_key, authorization, cookie, session id,
+credit card, ssn, email, `set-cookie`, private key. Keys are lower-cased and checked for these
 substrings. This is defence in depth, not a guarantee: configure SDK processors/Collector
 redaction as well.
+
+**Operator configuration** (`create_app` arguments or environment variables, read at startup):
+
+| Setting | Effect |
+|---|---|
+| `TRACECARBON_STORE_ALL_ATTRIBUTES=true` | Store non-sensitive attributes beyond the allow-lists. Alias: `store_all_attributes=True`. Built-in and extra sensitive patterns still drop keys. Note: this stores all *resource* attributes too, not only span attributes. |
+| `TRACECARBON_REDACT_PATTERNS=a,b` | Extra literal, case-insensitive key substrings to drop (escaped before matching; never interpreted as regex). Alias: `extra_sensitive_patterns=[...]`. |
+| `TRACECARBON_EXTRA_SPAN_ATTRIBUTES=key1,key2` | Extra **span** attribute keys to keep beyond the default allow-list (lower-cased). Alias: `extra_span_attributes=[...]`. |
+
+Changes require a restart of the API process. Existing rows are not retroactively
+redacted by these settings; see "Data retention and deletion".
 
 **Value hygiene.** Strings longer than 512 characters are cut and suffixed
 `…[truncated]`. Nested maps/lists are cleaned recursively (depth-limited). Non-finite
@@ -76,6 +87,59 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
 * CSP `style-src` allows `'unsafe-inline'` because the React UI uses inline style
   attributes. Swagger/ReDoc under `/docs` and `/redoc` are exempt from CSP and should be
   disabled or protected by a proxy if the API is exposed beyond localhost.
+
+## Data retention and deletion
+
+TraceCarbon v0.1.0 has **no automatic retention limit, pruning job or delete endpoint**.
+Every accepted span, imported observation, allocation run and SCI report stays in the
+SQLite database until the operator removes it. There is no "delete one trace" API.
+
+What the operator can do, in order of preference:
+
+1. **Start clean.** Use a dedicated database file per environment (`--db` /
+   `TRACECARBON_DB`), and treat it as the unit of retention. To discard all data, stop the
+   server and delete the database file plus its WAL/SHM sidecars (`tracecarbon.db`,
+   `tracecarbon.db-wal`, `tracecarbon.db-shm`). Re-running `tracecarbon serve` recreates an
+   empty schema; `tracecarbon demo seed` repopulates synthetic demo data.
+2. **Delete selectively with SQLite tools** while the server is stopped (schema in
+   [DATA_MODEL.md](DATA_MODEL.md)). Example: remove spans older than a date —
+   `sqlite3 data/tracecarbon.db "DELETE FROM spans WHERE start_time < '2026-01-01T00:00:00';"`,
+   then `VACUUM;` if the freed space must be returned to disk. Deleted rows are not
+   recovered; derived values (correlation, allocations, SCI reports) are recomputed or
+   remain as previously recorded snapshots.
+3. **Back up** by copying the stopped database file (or use `sqlite3 ... ".backup"`).
+
+Notes:
+
+* SQLite `DELETE` does not overwrite freed pages; use `PRAGMA secure_delete = ON` or
+  `VACUUM` on a copy if physical removal matters for sensitive data.
+* Backups, copies and Docker volumes inherit the same data and the same obligations
+  under GDPR/CCPA or internal policy.
+* Retroactive redaction of already-stored rows is a manual `UPDATE`/re-import on your
+  side; the startup redaction settings only apply to newly ingested data.
+* Container users: the Compose stack mounts a named volume; delete the volume (for example
+  `docker compose down -v`) to remove all stored data.
+
+## Measurement agents: permissions and least privilege
+
+TraceCarbon itself needs only a writable SQLite path. The agents that **produce** the
+measurements it imports often need more. TraceCarbon never starts these agents and does
+not recommend running any of them privileged without the following controls.
+
+| Source | What it needs | Why | Least-privilege guidance |
+|---|---|---|---|
+| Kepler | A privileged DaemonSet on each node (Linux, eBPF, typically mounted `/sys/fs/cgroup`, `/proc`, and host paths) plus readable power meters. | eBPF programs observe container CPU scheduling; energy is derived from hardware meters. | Run only on nodes that have usable meters; scope the DaemonSet with a `nodeSelector`; keep RBAC read-only and namespace-scoped; do not grant `hostPID`/`hostNetwork` unless the deployment requires it. It will not work on most VMs or non-Linux hosts. |
+| Scaphandre | Linux; read access to powercap/RAPL (`/sys/class/powercap`) or MSR devices, and `/proc` for process attribution. | Reads hardware energy counters. | Prefer a read-only bind mount of `/sys/class/powercap`; avoid full `--privileged` containers; run as a dedicated user or sidecar per host. |
+| PowerJoular | Linux with readable RAPL/powercap or supported OS interfaces; root is commonly needed for `/proc` and powercap access. | Samples platform/process power. | Run as root only where required, write CSV to a restricted directory, and import on the operator's schedule; do not expose the agent port remotely. |
+| CodeCarbon | No elevation normally; reads CPU/GPU counters or falls back to models. | Best-effort estimation inside the process. | Run inside the application process or environment; it is an estimator and should be labelled `estimated`. |
+| File imports in general | Read access to the exported file; write access to the database is via the TraceCarbon process only. | Adapters parse text; no code from the file is executed. | Keep exports on a path only the collector and TraceCarbon can read; check file provenance; imports are size-capped by `TRACECARBON_MAX_IMPORT_BYTES`. |
+
+General rules: the TraceCarbon API has no authentication, so agents should post OTLP to a
+local Collector (see `deploy/otel/collector.yaml` and [DEVELOPMENT.md](DEVELOPMENT.md)) rather
+than exposing TraceCarbon directly; never mount Docker's socket or host root filesystem
+into TraceCarbon; rotate measurement credentials outside TraceCarbon. The Compose
+Collector forwards to TraceCarbon over the private Compose network, not through a public
+port.
 
 ## Dependency and release hygiene
 
