@@ -11,10 +11,19 @@ from typing import Any
 
 from . import __version__
 from .adapters import AdapterError, ImportOptions, adapter_info
+from .fetch import (
+    DEFAULT_KEPLER_METRIC,
+    DEFAULT_KEPLER_ZONE,
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_TIMEOUT_SECONDS,
+    FetchError,
+    fetch_kepler_snapshot,
+)
 from .schemas import SCICalculationRequest
 from .service import (
     correlation_summary,
     create_sci_report,
+    import_kepler_fetch,
     import_text,
     run_allocation,
     storage_status,
@@ -126,6 +135,88 @@ def cmd_import(args: argparse.Namespace) -> int:
         result.pop("preview", None)
         result.pop("preview_truncated", None)
     print(_json(result))
+    return 0
+
+
+def cmd_fetch_kepler(args: argparse.Namespace) -> int:
+    start = _dt(args.start, "--start")
+    end = _dt(args.end, "--end")
+    if start is None or end is None:  # pragma: no cover - argparse requires both
+        print("error: --start and --end are required", file=sys.stderr)
+        return 2
+    try:
+        fetched = fetch_kepler_snapshot(
+            url=args.url,
+            start=start,
+            end=end,
+            step=args.step,
+            metric=args.metric,
+            zone=args.zone,
+            timeout_seconds=args.timeout,
+            max_bytes=_max_import_bytes(),
+        )
+    except FetchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    out_path: Path | None = None
+    if args.out:
+        out_path = Path(args.out)
+        try:
+            out_path.write_text(fetched.snapshot, encoding="utf-8")
+        except OSError as exc:
+            print(f"error: could not write snapshot to {out_path}: {exc}", file=sys.stderr)
+            return 2
+
+    if args.no_import:
+        if out_path is not None:
+            print(
+                _json(
+                    {
+                        "fetch": fetched.summary(),
+                        "snapshot_path": str(out_path),
+                        "imported": False,
+                    }
+                )
+            )
+        else:
+            sys.stdout.write(fetched.snapshot)
+        return 0
+
+    options = ImportOptions(
+        host_name=args.host,
+        host_id=args.host_id,
+        container_id=args.container_id,
+        container_name=args.container_name,
+        k8s_pod_name=args.pod,
+        k8s_namespace=args.namespace,
+        service_name=args.service,
+        process_pid=args.pid,
+        source_version=args.source_version,
+        source_file=args.source_file,
+        metric=args.metric,
+        zone=args.zone,
+    )
+    db = _open_db(args.db)
+    try:
+        result = import_kepler_fetch(
+            db,
+            fetched,
+            options=options,
+            saved_path=out_path.name if out_path is not None else None,
+        )
+    except AdapterError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        db.close()
+    if not args.preview:
+        result.pop("preview", None)
+        result.pop("preview_truncated", None)
+    payload: dict[str, Any] = {"fetch": fetched.summary(), "import": result}
+    if out_path is not None:
+        payload["snapshot_path"] = str(out_path)
+    print(_json(payload))
     return 0
 
 
@@ -328,6 +419,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_import.add_argument("--zone", help="Kepler zone label to import (default package)")
     p_import.add_argument("--preview", action="store_true", help="include the first imported observations")
     p_import.set_defaults(func=cmd_import)
+
+    p_fetch = sub.add_parser("fetch", help="Fetch a measurement snapshot from a source endpoint")
+    fetch_sub = p_fetch.add_subparsers(dest="fetch_command", required=True)
+    p_fk = fetch_sub.add_parser(
+        "kepler", help="Query Prometheus for a Kepler container counter and import the snapshot"
+    )
+    _common_db(p_fk)
+    p_fk.add_argument(
+        "--url",
+        required=True,
+        help="Prometheus-compatible base URL (e.g. http://127.0.0.1:9090) or full /api/v1/query_range URL",
+    )
+    p_fk.add_argument("--start", required=True, help="range start, inclusive (ISO-8601)")
+    p_fk.add_argument("--end", required=True, help="range end, inclusive (ISO-8601)")
+    p_fk.add_argument("--step", required=True, help="explicit query resolution step (e.g. 15s, 1m)")
+    p_fk.add_argument("--metric", default=DEFAULT_KEPLER_METRIC, help="Kepler cumulative counter metric")
+    p_fk.add_argument("--zone", default=DEFAULT_KEPLER_ZONE, help="Kepler zone label to query")
+    p_fk.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help=f"HTTP timeout in seconds (max {MAX_TIMEOUT_SECONDS:g})",
+    )
+    p_fk.add_argument("--out", help="write the fetched Prometheus text snapshot to this file")
+    p_fk.add_argument(
+        "--no-import",
+        action="store_true",
+        help="only fetch (and optionally save with --out); do not write to the database",
+    )
+    p_fk.add_argument("--preview", action="store_true", help="include the first imported observations")
+    _identity_args(p_fk)
+    p_fk.set_defaults(func=cmd_fetch_kepler)
 
     p_corr = sub.add_parser("correlate", help="Summarise derived trace-to-measurement correlation")
     _common_db(p_corr)

@@ -55,11 +55,20 @@ file records what was learned, what was decided from it, and what could not be v
 | Tool | Version checked | Date | Licence | What it actually measures | Main limitations | TraceCarbon treatment |
 |---|---|---|---|---|---|---|
 | CodeCarbon (`mlco2/codecarbon`) | v3.3.3 | 2026-11-22 | MIT | Tracks a machine/process and emits CSV; combines hardware counters (CPU/GPU where available) with models (notably RAM power). | Estimator, not a direct measurement; one row per tracked run, not per span; CSV has no hostname; live output rows are running totals. | `codecarbon-csv` adapter; evidence class **estimated**. |
-| Kepler (`sustainable-computing-io/kepler`) | v0.14.3 | 2026-12-04 | Apache-2.0 | eBPF-based exporter of container/pod energy estimates derived from hardware meters exposed as Prometheus counters (e.g. `kepler_container_cpu_joules_total`). | Requires Linux with RAPL/powercap or other meter; no RAPL in most VMs; RAPL zones overlap (package contains core/uncore); no separate DRAM metric since 0.10 (DRAM is a zone); counters need deltas. | `kepler-prometheus` adapter; converts cumulative counters to window deltas; **measured** (hardware counter) with limitations stated. |
+| Kepler (`sustainable-computing-io/kepler`) | v0.14.3 | 2026-12-04 | Apache-2.0 | eBPF-based exporter of container/pod energy estimates derived from hardware meters exposed as Prometheus counters (e.g. `kepler_container_cpu_joules_total`). | Requires Linux with RAPL/powercap or other meter; no RAPL in most VMs; RAPL zones overlap (package contains core/uncore); no separate DRAM metric since 0.10 (DRAM is a zone); counters need deltas. | `kepler-prometheus` adapter; converts cumulative counters to window deltas; **measured** (hardware counter) with limitations stated. Metric reference (`docs/user/metrics.md`, checked 2026-12-29): `kepler_container_cpu_joules_total` is a counter with labels `container_id`, `container_name`, `runtime`, `state`, `zone`, `pod_id` and constant `node_name`; query one `zone` at a time. |
 | PowerJoular (`joular/powerjoular`) | 2.0.0 | 2026-12-03 | GPL-3.0 | Samples platform power (RAPL etc.) for system or a process and exports CSV. | Platform/OS dependent; coarse (typically 1 s) relative to spans; GPL-3.0. | `powerjoular-csv` adapter; **format import only, no PowerJoular code**; **measured** where counter-based, with limitations. |
 | Scaphandre (`hubblo-org/scaphandre`) | v1.0.3 | 2026-07-17 | Apache-2.0 | Rust agent on Linux reading RAPL/powercap or MSR energy counters and `/proc` CPU time; Prometheus and JSON exporters. Prometheus metrics (metrics.md at v1.0.3, checked 2026-12-29): `scaph_host_energy_microjoules` (counter, µJ, optional `value_source`), `scaph_host_power_microwatts` (gauge, µW, RAPL PSYS if available else PKG+DRAM plus an estimate of other components), `scaph_process_power_consumption_microwatts` (gauge, µW, labels `pid`, `exe`, optional `cmdline`, and with `--containers` container/Kubernetes labels). Process power is host power change × CPU-usage share between scrapes (`src/sensors/mod.rs`). | Linux only; needs powercap/MSR access; per-process split is an estimate, not a sensor reading; host power may include estimated non-CPU components. **The Prometheus exporter (`src/exporters/prometheus.rs`) formats only name/labels/value and writes no sample timestamp**, so raw `/metrics` scrapes lack time information and need Prometheus (or an equivalent) to attach scrape timestamps. | `scaphandre-prometheus` adapter; requires timestamped Prometheus text snapshots (millisecond timestamps), refuses untimestamped scrapes, records host energy/power as **measured** and process power as **estimated** with quality `low`; redacts `cmdline` and credential-like labels. JSON exporter not implemented. |
 | Green Metrics Tool (`green-coding-solutions/green-metrics-tool`) | v5.0 | 2026-12-09 | AGPL-3.0 | Orchestrates Docker containers on a dedicated host, measures machine and optionally container energy per scenario. | Scenario tool, not live observability; AGPL-3.0; dedicated Linux host. | Listed as **planned** (`green-metrics-tool-export`, exports only); no code reused. |
 | Spanergy (research, CCGrid 2026) | arXiv:2607.24902 | 2026-12-27 | see artifact | Pairs power series with traces and allocates equal shares over concurrent, right-open span slices; reports a conservation ratio `r_us` flagged when > 1.01 and uncovered share `1 − r_us`. | Research pipeline; overhead figures; not a maintained integration. | Prior art for `concurrent-equal-share/v1`; listed as **planned** entry `spanergy`. |
+
+**Prometheus HTTP API (checked 2026-12-29).** Prometheus latest release at check time:
+**v3.17.0**, published 2026-12-11. Source: `prometheus/prometheus` `docs/querying/api.md`
+(main branch). `GET /api/v1/query_range` takes `query`, `start`, `end`, `step` (duration or
+float seconds) and optional `timeout`; a successful range query returns
+`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{...},"values":[[<unix_seconds>,"<value_string>"], ...]}]}}`;
+errors return `status: "error"` with `errorType` and `error`. TraceCarbon's fetcher follows
+this shape, uses RFC 3339 UTC for `start`/`end`, sends the operator's `step` unchanged, and
+does not send the optional `timeout` parameter (the HTTP client timeout is local).
 
 Other arXiv paper `2611.32731` was surfaced during the search but **not inspected** and is
 not relied upon. Upstream documentation URLs that returned 404 during research were
@@ -83,6 +92,9 @@ replaced by raw GitHub documentation files or release pages.
 * Any live grid carbon-intensity API: **not integrated by design**; `I` is an explicit input.
 * Real hardware measurements of any kind: no physical measurement was performed for this
   repository. All test data is synthetic.
+* A live Prometheus/Kepler endpoint: the Kepler HTTP snapshot fetcher was verified against
+  an in-process stub that reproduces the documented `/api/v1/query_range` matrix format,
+  not against a running Prometheus or Kepler exporter (checked 2026-12-29).
 
 ## 6. Addendum: cloud interfaces, new prior art, demand and proceed decision
 

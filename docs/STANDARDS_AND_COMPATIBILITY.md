@@ -85,7 +85,7 @@ are dropped even when `TRACECARBON_STORE_ALL_ATTRIBUTES=true`. See
 |---|---|---|---|---|
 | CodeCarbon | `emissions.csv` (comma-separated; `timestamp`, `duration`, `energy_consumed` or `cpu_energy`+`gpu_energy`+`ram_energy`) | v3.3.3 (2026-11-22) | `estimated` | Available |
 | PowerJoular | system CSV (`Timestamp,CPU Usage,Total Power,CPU Power,GPU Power`) and process CSV (`Timestamp,CPU Usage,CPU Power`) | 2.0.0 (2026-12-03) | `measured` | Available (format only) |
-| Kepler | Prometheus text exposition snapshot of `kepler_container_cpu_joules_total` (or `--metric`), one `zone` per run | v0.14.3 (2026-12-04) | `measured` | Available |
+| Kepler | Prometheus text exposition snapshot of `kepler_container_cpu_joules_total` (or `--metric`), one `zone` per run; can be fetched from a Prometheus-compatible `/api/v1/query_range` endpoint by `tracecarbon fetch kepler` / `POST /api/v1/fetch/kepler` | v0.14.3 (2026-12-04); metric docs checked 2026-12-29; Prometheus HTTP API checked 2026-12-29 (v3.17.0, 2026-12-11) | `measured` | Available (file parser; fetcher verified against a stub endpoint only) |
 | Generic JSON | documented array/object schema | internal v1 | caller declares method; class derived | Available |
 | Scaphandre | Prometheus text exposition snapshot with timestamps for `scaph_host_energy_microjoules` (counter), `scaph_host_power_microwatts` (gauge), `scaph_process_power_consumption_microwatts` (gauge); optional `--metric` filter | v1.0.3 (2026-07-17) | `measured` (host energy/power); `estimated` (per-process power) | Available (snapshots only; raw `/metrics` has no timestamps and is rejected; JSON exporter not implemented) |
 | Green Metrics Tool | export | v5.0 (2026-12-09) | n/a | **Planned** |

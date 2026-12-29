@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..schemas import ResourceIdentity
 
@@ -27,6 +28,8 @@ class ImportOptions:
     source_file: str | None = None
     metric: str | None = None
     zone: str | None = "package"
+    # Extra provenance merged into the adapter's raw_reference.extra by adapters that support it.
+    raw_extra: dict[str, Any] = field(default_factory=dict)
 
     def target(self, **extra: object) -> ResourceIdentity:
         data: dict[str, object] = {

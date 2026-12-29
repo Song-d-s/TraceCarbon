@@ -14,7 +14,8 @@ details behind those statements and the reasoning for the alpha threat model.
 | SQL injection | Dynamic queries | All values bound as parameters; dynamic SQL fragments are fixed strings; column allow-lists only |
 | Cross-site scripting | Telemetry rendered in browser | React escapes text; no `dangerouslySetInnerHTML`; strict CSP on API and bundled-UI responses; `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
 | Supply chain | Vulnerable Python/npm packages | Pinned ranges, lockfile for web, `pip-audit` and `npm audit` in CI, Dependabot, dependency review action |
-| Data exfiltration | Tool phones home | No outbound network code in the package; UI loads no external fonts, scripts or analytics |
+| Data exfiltration | Tool phones home | The package's only outbound client is the opt-in Kepler fetcher (`fetch.py`, CLI `fetch kepler`, `POST /api/v1/fetch/kepler`), which sends one GET to the operator-supplied Prometheus URL when invoked. Nothing runs on a timer, on startup or during other routes. The UI loads no external fonts, scripts or analytics |
+| Server-side request forgery (SSRF) | Calling the fetch route with an attacker-chosen URL | Fetch is an explicit route, not triggered by imported data or by spans; the API has no auth, so restrict `POST /api/v1/fetch/kepler` at the proxy/network layer for shared deployments and keep the default `127.0.0.1` bind. Only `http`/`https` URLs without credentials, query strings or fragments are accepted; redirects are refused; timeout (default 10 s, max 60 s) and response size (`TRACECARBON_MAX_IMPORT_BYTES`, default 25 MiB) are bounded. Private/loopback addresses are deliberately **not** blocked because a local Prometheus is the normal target; do not expose the fetch route to untrusted callers |
 
 ## Attribute redaction
 
@@ -78,6 +79,14 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
   request-size limit on any proxy in front of TraceCarbon for public exposure.
 * List endpoints cap `limit` at 200; search strings cap at 120 characters and escape LIKE
   metacharacters.
+* Outbound fetch (`POST /api/v1/fetch/kepler`, `tracecarbon fetch kepler`): one `GET` to a
+  validated `http`/`https` URL (no credentials in the URL, no query string or fragment on
+  the base, no redirects followed), HTTP timeout bounded to 60 s, response body capped at
+  `TRACECARBON_MAX_IMPORT_BYTES` (checked via `Content-Length` and while reading), JSON
+  parsed in memory and validated as a Prometheus matrix before anything is stored. Error
+  messages from upstream include at most a 300-character body snippet. The request URL,
+  PromQL, range and step are stored as provenance on each imported observation (the URL is
+  stored without credentials, which are refused).
 
 ## Known gaps (deliberate for alpha)
 
@@ -86,6 +95,8 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
 * SQLite file is not encrypted at rest.
 * No rate limiting (the API is intended for local/trusted-network use).
 * OTLP receiver does not authenticate senders.
+* The fetch route does not authenticate callers and does not block private/loopback/link-local
+  target addresses (SSRF boundary); it is intended for local/trusted-network use only.
 * Redaction is heuristic on key names; values inside allow-listed keys are not inspected.
 * CSP `style-src` allows `'unsafe-inline'` because the React UI uses inline style
   attributes. Swagger/ReDoc under `/docs` and `/redoc` are exempt from CSP and should be
@@ -136,6 +147,13 @@ not recommend running any of them privileged without the following controls.
 | PowerJoular | Linux with readable RAPL/powercap or supported OS interfaces; root is commonly needed for `/proc` and powercap access. | Samples platform/process power. | Run as root only where required, write CSV to a restricted directory, and import on the operator's schedule; do not expose the agent port remotely. |
 | CodeCarbon | No elevation normally; reads CPU/GPU counters or falls back to models. | Best-effort estimation inside the process. | Run inside the application process or environment; it is an estimator and should be labelled `estimated`. |
 | File imports in general | Read access to the exported file; write access to the database is via the TraceCarbon process only. | Adapters parse text; no code from the file is executed. | Keep exports on a path only the collector and TraceCarbon can read; check file provenance; imports are size-capped by `TRACECARBON_MAX_IMPORT_BYTES`. |
+
+For the Kepler fetcher, use a Prometheus/Thanos/VictoriaMetrics endpoint that is reachable
+from the TraceCarbon host but not exposed publicly, and preferably a read-only or scoped
+datasource account if your Prometheus front end supports one; the fetcher itself needs no
+credentials and refuses URLs that embed them. Prometheus scrapes of Kepler may contain
+`pod_id` and `container_id` labels, which are stored in `raw_reference.extra.labels`; keep
+the Prometheus datasource access restricted accordingly.
 
 General rules: the TraceCarbon API has no authentication, so agents should post OTLP to a
 local Collector (see `deploy/otel/collector.yaml` and [DEVELOPMENT.md](DEVELOPMENT.md)) rather

@@ -80,7 +80,20 @@ _LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\]|\\.)*)"')
 
 
 def _unescape(value: str) -> str:
-    return value.replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+    # Prometheus text exposition escapes only \\, \" and \n. Unescape in one pass so a
+    # literal backslash followed by 'n' round-trips correctly.
+    escapes = {"\\": "\\", '"': '"', "n": "\n"}
+    out: list[str] = []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "\\" and index + 1 < len(value):
+            out.append(escapes.get(value[index + 1], value[index + 1]))
+            index += 2
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
 
 
 def _parse_labels(raw: str | None) -> dict[str, str]:
@@ -222,6 +235,7 @@ def parse_kepler(text: str, options: ImportOptions) -> list[MeasurementObservati
                         source_file=options.source_file,
                         imported_from=ADAPTER_ID,
                         extra={
+                            **options.raw_extra,
                             "metric": metric,
                             "labels": labels,
                             "counter_start_joules": val_a,

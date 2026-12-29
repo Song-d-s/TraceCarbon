@@ -10,7 +10,9 @@
 | Docker (optional) | CLI 29.9.3 / Compose v5.7.0 with Docker Desktop running | Needed only for container build/Compose; the 2026-12-29 verification pass ran both |
 | Browser (optional) | Edge/Chrome installed | Used by Playwright UI checks |
 
-No live hardware, no grid API and no network access are required for the test suite.
+No live hardware, no grid API and no internet access are required for the test suite. The
+Kepler fetcher tests bind a throwaway HTTP stub on `127.0.0.1` to exercise the real
+`urllib` path without contacting any external endpoint.
 
 ## First-time setup (PowerShell)
 
@@ -93,7 +95,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (158 tests as of the 2026-12-29 pass)
+tests/                                  pytest suite (220 tests as of the 2026-12-29 pass)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config

@@ -50,7 +50,7 @@ never read the database and never modify the input. The CLI and API use the same
 |---|---|---|---|---|---|
 | `codecarbon-csv` | CodeCarbon v3.3.3 (MIT), checked 2026-12-27 | `emissions.csv` | `estimated` | medium | Uses `energy_consumed` (kWh) or falls back to `cpu_energy + gpu_energy + ram_energy`. CodeCarbon is a tracked-run estimate; RAM power is modelled. `timestamp` (UTC) + `duration` gives the window. Hostname is not in the CSV and must be supplied by the operator. |
 | `powerjoular-csv` | PowerJoular 2.0.0 (GPL-3.0, **format only**), checked 2026-12-27 | System CSV or process CSV | `measured` | medium | Each pair of consecutive samples becomes a window at average power `P` watts. System file uses `Total Power`; process file uses `CPU Power`. `CPU Usage` is retained in raw reference. Gaps larger than 3× median are flagged in warnings. |
-| `kepler-prometheus` | Kepler v0.14.3 (Apache-2.0), checked 2026-12-27 | Prometheus text exposition snapshot | `measured` | medium | Reads one cumulative counter (default `kepler_container_cpu_joules_total`) for one `--metric` and one `--zone`. Consecutive samples for the same label set produce a delta; negative deltas (counter reset) are skipped with a warning. Labels map to `container_id`, `container_name`, `pod`, `node`, `zone`. |
+| `kepler-prometheus` | Kepler v0.14.3 (Apache-2.0), checked 2026-12-27; metric/label reference and Prometheus query API re-checked 2026-12-29 | Prometheus text exposition snapshot with explicit millisecond timestamps | `measured` | medium | Reads one cumulative counter (default `kepler_container_cpu_joules_total`) for one `--metric` and one `--zone`. Consecutive samples for the same label set produce a delta; negative deltas (counter reset) are skipped with a warning. Labels map to `container_id`, `container_name`, `pod`, `node`, `zone`. Label values are unescaped in one pass (`\\`, `\"`, `\n`). A snapshot for this adapter can be produced by the separate HTTP fetcher below. |
 | `scaphandre-prometheus` | Scaphandre v1.0.3 (Apache-2.0), checked 2026-12-29 | Prometheus text exposition snapshot with explicit millisecond timestamps | `measured` for host energy/power; `estimated` for per-process power | medium (host); low (process) | Reads `scaph_host_energy_microjoules` (counter Δ → J), `scaph_host_power_microwatts` and `scaph_process_power_consumption_microwatts` (gauge → W, left sample held over `[t_i, t_{i+1})`). Omit `--metric` (or pass `all`) to import every supported metric present; otherwise one supported metric name filters. Requires ≥ 2 timestamped samples per series. Scaphandre's own `/metrics` exporter writes **no timestamps** (verified in `src/exporters/prometheus.rs` at v1.0.3), so only a Prometheus-stored/federated/exported snapshot works; untimestamped input is refused with an explanation. Host energy/power are sensor/platform telemetry. Scaphandre computes per-process power as host power change × the process's CPU-usage share between scrapes, so the adapter stores it as `estimated` / `modeled_estimate`, `direct_measurement=false`, quality `low`, and says so in every limitation list. |
 | `generic-json` | TraceCarbon schema v1 | JSON array or `{"observations": [...]}` | derived from `method` + `direct_measurement` | caller-supplied | For custom instrumentation. The caller declares method and directness; a contradictory `evidence_class` is rejected. |
 | `synthetic.fixture` | internal | n/a | `synthetic` | unknown | Demo generator only; every observation carries the synthetic warning and limitations. |
@@ -58,6 +58,52 @@ never read the database and never modify the input. The CLI and API use the same
 **Planned, not implemented:** `green-metrics-tool-export`, `spanergy`. They appear in
 `/api/v1/adapters` with `status: "planned"` so the UI and CLI tell the truth about coverage.
 Importing them fails with an explicit error.
+
+### Kepler HTTP snapshot fetcher (`fetch.py`, CLI `fetch kepler`, `POST /api/v1/fetch/kepler`)
+
+The fetcher is deliberately **not** an adapter. It is the only outbound network code in the
+package, and it converts a Prometheus-compatible `/api/v1/query_range` response into the
+same timestamped Prometheus text snapshot a user could save and import by hand, which is
+then parsed by the unchanged `kepler-prometheus` adapter.
+
+* **Request:** exactly one `GET <base>/api/v1/query_range` with `query=<metric>{zone="<zone>"}`
+  (default `kepler_container_cpu_joules_total`, default zone `package`), RFC 3339 UTC
+  `start`/`end` from the operator's ISO-8601 input, and the operator's explicit `step`
+  (Prometheus duration such as `15s`/`1m30s` or number of seconds). The base URL may be a
+  Prometheus origin or a full `/api/v1/query_range` URL; a path prefix is preserved.
+* **Why one zone:** Kepler documents that RAPL `zone` values overlap (`psys` contains
+  `package`, which contains `core`/`uncore`/`dram`; DRAM is a zone rather than a separate
+  metric since Kepler 0.10). The query always pins one `zone`, so overlapping zones are
+  never summed.
+* **Validation before any request:** `http`/`https` only, a host is required, credentials in
+  the URL are refused, a query string or fragment on the base URL is refused, the metric
+  name must be a valid Prometheus metric name, `zone` must be non-empty, `step` must be a
+  positive Prometheus duration or seconds value and not larger than the range, `end` must
+  be later than `start`, and timeout must be within 60 s.
+* **Response handling:** redirects are refused; the HTTP timeout defaults to 10 s; the body
+  is capped at `TRACECARBON_MAX_IMPORT_BYTES` (default 25 MiB), checked against
+  `Content-Length` when present and while streaming. The JSON must have `status:
+  "success"` with `data.resultType == "matrix"` and a list `data.result`; Prometheus error
+  payloads, HTTP errors, non-JSON, wrong result types and malformed series are upstream
+  failures. Non-finite samples (`NaN`, `+Inf`, `-Inf`) are skipped and counted; an empty
+  result or a result with no finite samples is refused. Server-side `timeout` is not sent.
+* **Snapshot rendering:** one `# TYPE <metric> counter` header plus comment lines naming the
+  query URL, PromQL, start, end and step; series sorted by label set; labels sorted by name,
+  `__name__` dropped, values escaped per the Prometheus text format; values written as
+  returned by Prometheus; timestamps converted to integer milliseconds. Series with
+  duplicate labels in one response are merged by timestamp.
+* **Provenance:** every observation produced from the fetched snapshot carries
+  `raw_reference.extra.query_url`, `promql`, `query_start`, `query_end` and `query_step`
+  alongside the adapter's `metric`, `labels`, counter endpoints and sample timestamps.
+  These values are deterministic for the same request, so re-fetching the same range stores
+  duplicate observations rather than new ones. No fetch-time wall-clock value is stored.
+* **Limits:** a fetched snapshot is a series of cumulative counter samples; the adapter
+  still requires at least two samples per series and skips resets. If the step or range
+  yields only one sample per series, the fetch succeeds but import fails with the adapter's
+  "no energy deltas" error (API `422`, CLI exit 2). A short range or a sparse scrape can
+  therefore return a valid response with no usable windows. The fetcher does not paginate,
+  query multiple zones, or compute power — it converts counter deltas to energy in joules,
+  exactly like the file adapter.
 
 ### Scaphandre identity and label handling
 

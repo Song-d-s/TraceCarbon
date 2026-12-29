@@ -6,12 +6,14 @@ Keeping orchestration here means the CLI and API exercise exactly the same code 
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .adapters import AdapterError, ImportOptions, adapter_info
 from .allocation import allocate
 from .correlation import correlate_span
+from .fetch import KeplerFetchResult
 from .schemas import (
     ALLOCATION_BASIS,
     ALLOCATION_POLICY_ID,
@@ -32,6 +34,7 @@ __all__ = [
     "ADAPTER_PARSERS",
     "allocation_summary",
     "correlation_summary",
+    "import_kepler_fetch",
     "ingest_observations",
     "list_services",
     "list_traces",
@@ -113,6 +116,29 @@ def import_text(
     result = ingest_observations(db, observations)
     preview = [_observation_brief(o) for o in observations[:20]]
     return {**result, "adapter": adapter_id, "preview": preview, "preview_truncated": len(observations) > 20}
+
+
+def import_kepler_fetch(
+    db: Database,
+    fetched: KeplerFetchResult,
+    *,
+    options: ImportOptions | None = None,
+    saved_path: str | None = None,
+) -> dict[str, Any]:
+    """Import a fetched Kepler snapshot through the same pure parser as file import.
+
+    The fetch provenance (query URL, PromQL, range and step) is merged into each
+    observation's ``raw_reference.extra``; the adapter's own fields win on key clashes.
+    """
+    base = options or ImportOptions()
+    opts = replace(
+        base,
+        metric=fetched.metric,
+        zone=fetched.zone,
+        source_file=saved_path if saved_path is not None else base.source_file,
+        raw_extra={**base.raw_extra, **fetched.provenance()},
+    )
+    return import_text(db, "kepler-prometheus", fetched.snapshot, options=opts)
 
 
 def _observation_brief(o: MeasurementObservation) -> dict[str, Any]:

@@ -8,6 +8,23 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Kepler HTTP snapshot fetcher** (`tracecarbon fetch kepler` and `POST /api/v1/fetch/kepler`)
+  for Prometheus-compatible `/api/v1/query_range` endpoints. It queries
+  `kepler_container_cpu_joules_total{zone="package"}` over an explicit ISO-8601 range and
+  step, renders the matrix as a timestamped Prometheus text snapshot (non-finite samples
+  skipped and counted), and imports it through the unchanged pure `kepler-prometheus`
+  parser — adapters still make no network calls. Each observation's `raw_reference.extra`
+  gains deterministic provenance: `query_url`, `promql`, `query_start`, `query_end`,
+  `query_step`. Request validation rejects bad URLs (non-HTTP(S), credentials, query
+  string, fragments), invalid/zero steps, steps larger than the range, inverted ranges and
+  timeouts above 60 s before any network call. The fetcher refuses redirects, caps the
+  response at `TRACECARBON_MAX_IMPORT_BYTES`, and reports HTTP/query/JSON/shape failures as
+  `502` in the API (exit 2 in the CLI) and empty or all-NaN results as `422`. Added
+  `--out` to save the snapshot and `--no-import` for fetch-only use; re-fetching the same
+  range is idempotent. Response format checked against Prometheus `docs/querying/api.md`
+  (v3.17.0, 2026-12-11) and Kepler `docs/user/metrics.md` on 2026-12-29.
+* `ImportOptions.raw_extra` so callers can attach extra deterministic provenance that
+  adapters that support it (Kepler) merge into `raw_reference.extra`.
 * **`scaphandre-prometheus` adapter** (Scaphandre v1.0.3, Apache-2.0; format import only) for
   Prometheus text snapshots with explicit millisecond timestamps:
   `scaph_host_energy_microjoules` counter deltas → joules (`measured`),
@@ -33,6 +50,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Changed
 
+* Fixed Prometheus label unescaping in the Kepler adapter to decode `\\`, `\"` and `\n` in a
+  single pass, so a label value containing a literal backslash followed by `n` round-trips
+  correctly instead of turning into a newline (latent bug surfaced by the fetcher rendering
+  label values back into text).
 * `ImportOptions.metric` now defaults to `None` instead of a Kepler metric name. Kepler
   still defaults to `kepler_container_cpu_joules_total` inside its parser; the CLI and API
   pass `--metric` through unchanged so Scaphandre can import all supported metrics present.
@@ -44,9 +65,17 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
-* Local: **158 Python tests passed**, 95 % coverage; ruff check/format and mypy clean;
-  Vitest 14 passed; web lint/build/audit clean; feeder run on a fresh database stored 30
-  observations (12 from Scaphandre) with no documented secret value in the stored rows.
+* Local: **220 Python tests passed**, 95.39 % coverage (62 new fetcher tests, using an
+  in-process HTTP stub only — no real Prometheus or internet call); ruff check/format clean
+  (`40 files already formatted`) and `mypy` clean (`23 source files`); wheel
+  `tracecarbon-0.1.0-py3-none-any.whl` 94,414 bytes. The fetcher was exercised against the
+  stub for success, NaN/Inf, escaped labels, HTTP errors, query errors, invalid JSON,
+  non-matrix results, oversized bodies, timeouts, dropped connections, refused redirects,
+  provenance, idempotent re-fetch, CLI and API error codes.
+* Local (Scaphandre pass): **158 Python tests passed**, 95 % coverage; ruff check/format
+  and mypy clean; Vitest 14 passed; web lint/build/audit clean; feeder run on a fresh
+  database stored 30 observations (12 from Scaphandre) with no documented secret value in
+  the stored rows.
 * GitHub Actions run `52474826502` (commit `83ebc89`): all six jobs green, including the
   Compose smoke test on `ubuntu-latest` with the Scaphandre fixture (feeder exit 0; imported
   CodeCarbon 1, PowerJoular 10, Kepler 2, Scaphandre 12, generic 3; allocation run

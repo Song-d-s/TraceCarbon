@@ -167,6 +167,32 @@ Imports are idempotent (deterministic observation ids), capped at 25 MiB
 (`TRACECARBON_MAX_IMPORT_BYTES`), and also available through `POST /api/v1/import` or the
 Integrations page. See [docs/EXAMPLES.md](docs/EXAMPLES.md) for every expected result.
 
+### Fetching a Kepler snapshot from Prometheus
+
+Adapters never touch the network. For live Kepler counters, the fetcher queries a
+Prometheus-compatible `/api/v1/query_range` with an explicit range and step, renders the
+matrix as a timestamped Prometheus text snapshot, and imports it through the same
+`kepler-prometheus` parser:
+
+```powershell
+tracecarbon fetch kepler --url http://127.0.0.1:9090 `
+  --start 2026-12-29T12:00:00Z --end 2026-12-29T12:05:00Z --step 15s `
+  --metric kepler_container_cpu_joules_total --zone package `
+  --db data/tracecarbon.db
+```
+
+Defaults: it imports into the database; `--out snapshot.txt` also saves the snapshot for
+re-import or audit, and `--no-import` only fetches (printing the text, or a JSON summary
+when `--out` is given). Every stored observation's `raw_reference.extra` records the
+`query_url`, `promql`, `query_start`, `query_end` and `query_step`, so the same query is
+idempotent. The API equivalent is `POST /api/v1/fetch/kepler` (JSON body `url`, `start`,
+`end`, `step`, optional `metric`, `zone`, `timeout_seconds` and identity fields). The
+fetcher sends one GET from the TraceCarbon process to the URL you give it, refuses
+redirects and URL credentials, times out after 10 s by default (max 60 s) and caps the
+response at the import size limit. Treat it as an operator action: the API has no
+authentication, so do not expose the fetch route to untrusted callers who could point it
+at internal hosts (see [docs/SECURITY.md](docs/SECURITY.md)).
+
 ### Correlation and allocation
 
 Correlation matches stored spans to observations by resource identity tier —
@@ -226,8 +252,9 @@ are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
 `traces/{trace_id}`, `measurements`, `measurements/{observation_id}`,
 `correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
-`allocations/summary`, `allocations/{allocation_id}`, `import`, `sci/calculate`,
-`sci/reports`, `sci/reports/{report_id}`, `sci/reports/{report_id}/export`. OTLP/HTTP is
+`allocations/summary`, `allocations/{allocation_id}`, `import`, `fetch/kepler`,
+`sci/calculate`, `sci/reports`, `sci/reports/{report_id}`,
+`sci/reports/{report_id}/export`. OTLP/HTTP is
 received at `POST /v1/traces`; OpenAPI is served at `/openapi.json` and `/docs`. Measurement
 detail responses include series coverage gaps and correlated traces derived from the stored
 ledger.
@@ -235,7 +262,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 158 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 220 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -246,7 +273,8 @@ npm run test:e2e     # Playwright + axe against a running seeded server on :8420
 ```
 
 Python tests use deterministic synthetic fixtures only — no live hardware, grid API or
-network. The browser check visits all seven routes at desktop and mobile sizes, exercises
+internet access; the fetcher tests talk to an in-process HTTP stub on `127.0.0.1`. The
+browser check visits all seven routes at desktop and mobile sizes, exercises
 filtering, span selection, allocation, measurement detail and the incomplete/complete SCI
 flow, and fails on console errors or serious/critical axe violations. CI also runs
 `ruff format --check`, `pip-audit`, `npm audit`, `docker build` with a Trivy image scan,
@@ -276,6 +304,10 @@ the full Compose stack as a smoke test, and dependency review. See
 - The Scaphandre adapter reads timestamped Prometheus text snapshots; Scaphandre's raw
   `/metrics` output has no sample timestamps and is rejected rather than given invented
   windows. Per-process Scaphandre power is recorded as an `estimated` share of host power.
+- The Kepler fetcher is verified against a stub Prometheus endpoint, not a live Kepler +
+  Prometheus deployment. Its fetch routes (`POST /api/v1/fetch/kepler` and
+  `tracecarbon fetch kepler`) make outbound HTTP requests to operator-supplied URLs and are
+  unauthenticated like the rest of the API; restrict them at the network/proxy layer.
 - Browser check verified with Microsoft Edge on Windows; other browsers are not exercised
   by the scripted check.
 
@@ -284,9 +316,9 @@ the full Compose stack as a smoke test, and dependency review. See
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** add a Kepler HTTP snapshot fetcher; broaden browser checks to
-  Firefox/Chromium; run the browser e2e check in CI against the Compose stack. (A Scaphandre
-  Prometheus-snapshot adapter is now available; live scraping is not built in.)
+* **Now (v0.1.x):** run the browser e2e check in CI against the Compose stack and broaden
+  it to Firefox/Chromium. (A Scaphandre Prometheus-snapshot adapter and a Kepler Prometheus
+  fetcher are now available; live querying for Scaphandre is not built in.)
 * **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
   same conservation checks; per-service multi-window allocation summaries; optional
   token/auth for the API; CSV export of observations and allocations; operator retention

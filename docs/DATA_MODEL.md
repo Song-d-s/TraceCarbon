@@ -108,7 +108,7 @@ Two representations of the same quantity are kept:
 | `target` | JSON `ResourceIdentity` naming the resource the observation applies to |
 | `hardware` | Optional source metadata (CPU model, meter, zone, metric, …) |
 | `quality` | `grade` (`high`/`medium`/`low`/`unknown`), `warnings[]`, `limitations[]` |
-| `raw_reference` | `source_file`, `row`, `imported_from`, `extra` (e.g. original timestamp, metric) |
+| `raw_reference` | `source_file`, `row`, `imported_from`, `extra` (e.g. original timestamp, metric; for fetched Kepler snapshots also `query_url`, `promql`, `query_start`, `query_end`, `query_step`). The deterministic `observation_id` hashes this object, so fetched provenance must not contain wall-clock fetch times |
 | `payload` | Full versioned `MeasurementObservation` JSON used to rehydrate models |
 
 Indexes: `(period_start, period_end)`; `source`; `evidence_class`.

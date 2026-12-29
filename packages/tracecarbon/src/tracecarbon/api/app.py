@@ -18,10 +18,19 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .. import SCHEMA_VERSION, __version__
 from ..adapters import AdapterError
+from ..fetch import (
+    DEFAULT_KEPLER_METRIC,
+    DEFAULT_KEPLER_ZONE,
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_TIMEOUT_SECONDS,
+    FetchRequestError,
+    FetchUpstreamError,
+    fetch_kepler_snapshot,
+)
 from ..otlp import DEFAULT_SPAN_ATTRIBUTE_ALLOWLIST, OtlpParseError, RedactionPolicy, parse_otlp_request
 from ..schemas import (
     MeasurementObservation,
@@ -34,6 +43,7 @@ from ..service import (
     allocation_summary,
     correlation_summary,
     create_sci_report,
+    import_kepler_fetch,
     import_text,
     list_services,
     list_traces,
@@ -109,6 +119,38 @@ class AllocationRunRequest(BaseModel):
     @classmethod
     def _utc(cls, v: datetime | None) -> datetime | None:
         return ensure_utc(v) if v is not None else None
+
+
+class KeplerFetchRequest(BaseModel):
+    """Request body for fetching a Kepler counter from a Prometheus-compatible endpoint."""
+
+    url: str = Field(min_length=1, max_length=2048)
+    start: datetime
+    end: datetime
+    step: str = Field(min_length=1, max_length=32)
+    metric: str = Field(default=DEFAULT_KEPLER_METRIC, min_length=1, max_length=256)
+    zone: str = Field(default=DEFAULT_KEPLER_ZONE, min_length=1, max_length=256)
+    timeout_seconds: float = Field(default=DEFAULT_TIMEOUT_SECONDS, gt=0, le=MAX_TIMEOUT_SECONDS)
+    host: str | None = None
+    host_id: str | None = None
+    container_id: str | None = None
+    container_name: str | None = None
+    pod: str | None = None
+    namespace: str | None = None
+    service: str | None = None
+    process_pid: int | None = None
+    source_version: str | None = None
+
+    @field_validator("start", "end")
+    @classmethod
+    def _utc(cls, v: datetime) -> datetime:
+        return ensure_utc(v)
+
+    @model_validator(mode="after")
+    def _check_window(self) -> KeplerFetchRequest:
+        if self.end <= self.start:
+            raise ValueError("end must be later than start")
+        return self
 
 
 class Message(BaseModel):
@@ -502,6 +544,47 @@ def create_app(
         except AdapterError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return result
+
+    @app.post(
+        "/api/v1/fetch/kepler",
+        tags=["measurements"],
+        summary="Fetch a Kepler counter from a Prometheus-compatible endpoint and import the snapshot",
+    )
+    def post_fetch_kepler(db: DbDep, payload: KeplerFetchRequest) -> dict[str, Any]:
+        options = make_identity_options(
+            {
+                "host_name": payload.host,
+                "host_id": payload.host_id,
+                "container_id": payload.container_id,
+                "container_name": payload.container_name,
+                "k8s_pod_name": payload.pod,
+                "k8s_namespace": payload.namespace,
+                "service_name": payload.service,
+                "process_pid": payload.process_pid,
+                "source_version": payload.source_version,
+                "metric": payload.metric,
+                "zone": payload.zone,
+            }
+        )
+        try:
+            fetched = fetch_kepler_snapshot(
+                url=payload.url,
+                start=payload.start,
+                end=payload.end,
+                step=payload.step,
+                metric=payload.metric,
+                zone=payload.zone,
+                timeout_seconds=payload.timeout_seconds,
+                max_bytes=MAX_IMPORT_BYTES,
+            )
+            result = import_kepler_fetch(db, fetched, options=options)
+        except FetchRequestError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FetchUpstreamError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except AdapterError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"fetch": fetched.summary(), "import": result}
 
     # ------------------------------------------------------------------ OTLP receiver
     @app.post(

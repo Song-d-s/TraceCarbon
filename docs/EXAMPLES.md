@@ -64,6 +64,39 @@ scrapes for container `ctr-storefront-01` over 12:00:00–12:00:10Z. Importing
 Container identity comes from the series labels (`container_id=ctr-storefront-01`,
 `node_name=demo-host`); add `--service storefront` if you want the service recorded too.
 
+#### Fetching the snapshot from Prometheus
+
+If Prometheus already scrapes Kepler, the fetcher builds the same kind of snapshot and
+imports it through the same parser. This example is **not executed against a live
+Prometheus in this repository**; it shows the exact command and what the stored observation
+will carry:
+
+```powershell
+.\.venv\Scripts\tracecarbon.exe fetch kepler --url http://127.0.0.1:9090 `
+  --start 2026-03-01T12:00:00Z --end 2026-03-01T12:00:30Z --step 15s `
+  --metric kepler_container_cpu_joules_total --zone package `
+  --db data/examples.db --out data/kepler_snapshot.txt
+```
+
+The rendered snapshot is saved to `data/kepler_snapshot.txt` and can be re-imported later
+with `import kepler-prometheus`. Each observation's `raw_reference.extra` records
+`query_url` (`http://127.0.0.1:9090/api/v1/query_range?query=...&start=...&end=...&step=15s`),
+`promql` (`kepler_container_cpu_joules_total{zone="package"}`), `query_start`
+(`2026-03-01T12:00:00Z`), `query_end` (`2026-03-01T12:00:30Z`) and `query_step` (`15s`), in
+addition to the metric, labels and counter endpoints. Add `--no-import` to only print the
+snapshot text (or emit a JSON summary when `--out` is given), and `--preview` to include the
+first 20 imported observations in the JSON output. The same request through the API is:
+
+```powershell
+curl.exe -s -X POST http://127.0.0.1:8420/api/v1/fetch/kepler `
+  -H "Content-Type: application/json" `
+  --data-binary '{\"url\":\"http://127.0.0.1:9090\",\"start\":\"2026-03-01T12:00:00Z\",\"end\":\"2026-03-01T12:00:30Z\",\"step\":\"15s\"}'
+```
+
+The HTTP fetcher returns `422` for invalid input or a snapshot the Kepler parser refuses
+(for example only one sample per series), and `502` when the endpoint errors, times out,
+redirects, exceeds the size cap or returns invalid JSON or a non-matrix result.
+
 ### Scaphandre Prometheus snapshot (host measured, process estimated)
 
 `examples/scaphandre/scaphandre_snapshot.txt` is a **synthetic** Prometheus text snapshot

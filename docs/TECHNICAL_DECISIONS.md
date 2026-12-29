@@ -112,7 +112,8 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
 * **Status:** Accepted
 * **Context:** Telemetry may contain personal or secret data; an alpha tool should not
   pretend to be a multi-tenant identity system.
-* **Decision:** Default bind `127.0.0.1`, no auth, no outbound network calls, store only
+* **Decision:** Default bind `127.0.0.1`, no auth, no unsolicited outbound network calls
+  (the only outbound client is the explicitly invoked Kepler fetcher in ADR-014), store only
   allow-listed span and resource attributes (sensitive key patterns always dropped, values
   truncated to 512 chars), cap import size at 25 MB in the API (`TRACECARBON_MAX_IMPORT_BYTES`
   documents the intent; the API constant is enforced in `api/app.py`), cap list pages at
@@ -166,3 +167,25 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   honestly; do not claim a container run that did not occur.
 * **Consequences:** CI is the first place the image is actually built, unless a developer
   has Docker running locally.
+
+## ADR-014 — Keep adapters pure; fetch Prometheus snapshots in a separate bounded client
+
+* **Status:** Accepted (2026-12-29)
+* **Context:** Kepler and Scaphandre energy counters live behind Prometheus, so operators
+  want a live query instead of hand-exported snapshots. Putting HTTP calls inside adapters
+  would make parsing depend on the network, complicate tests and blur provenance.
+* **Decision:** Adapters remain pure text parsers. A separate `fetch.py` uses the standard
+  library (`urllib`) to send exactly one `GET /api/v1/query_range` with an explicit range and
+  step for one metric and one zone, validates the Prometheus matrix response, and renders
+  the timestamped Prometheus text snapshot the existing Kepler adapter already parses. The
+  CLI (`tracecarbon fetch kepler`) and API (`POST /api/v1/fetch/kepler`) call it and import
+  through `service.import_kepler_fetch`. The query URL, PromQL, range and step are added to
+  `ImportOptions.raw_extra` and stored deterministically in `raw_reference.extra` so a
+  repeated fetch is idempotent. Redirects, URL credentials, non-HTTP(S) schemes, invalid
+  steps, oversized responses and long timeouts are refused.
+* **Consequences:** Fetching reuses the tested parser and its evidence-class rules
+  (`measured`, `measured_hardware_counter`), and no test needs a real network. The fetch
+  route expands the local-first threat model: it is unauthenticated like the rest of the
+  API and can reach operator-supplied HTTP hosts, so private-address blocking is not applied
+  (a local Prometheus is the normal case) and shared deployments must restrict the route at
+  a proxy. See [SECURITY.md](SECURITY.md) and [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md).

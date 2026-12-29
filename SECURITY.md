@@ -21,9 +21,12 @@ file-import endpoint accept untrusted input by nature and are written defensivel
   `session_id`, `email`, …) are dropped even when `store_all_attributes` is enabled.
   String values are truncated to 512 characters. This is defence in depth, not a guarantee
   that no personal data ever reaches you — configure your SDKs/Collector accordingly.
-* **No remote code or network egress.** Import adapters parse text only. SCI calculations
-  use explicit inputs; no grid API is called and no measured or estimated value is fetched
-  automatically.
+* **No remote code or unsolicited network egress.** Import adapters parse text only. SCI
+  calculations use explicit inputs; no grid API is called and no measured or estimated
+  value is fetched automatically. The only outbound client is the explicitly invoked Kepler
+  fetcher (`tracecarbon fetch kepler` / `POST /api/v1/fetch/kepler`): one HTTP GET to the
+  operator-supplied Prometheus-compatible URL, with no redirects, no URL credentials, a
+  bounded timeout and a response size cap. Nothing runs on a timer or at startup.
 * **Bounded inputs.** Imported files are capped by `TRACECARBON_MAX_IMPORT_BYTES` (default
   25 MB) in both the API and the CLI. OTLP request bodies at `POST /v1/traces` are capped
   by `TRACECARBON_MAX_OTLP_BYTES` (default 25 MiB, applied to both the raw body and the
@@ -45,6 +48,10 @@ file-import endpoint accept untrusted input by nature and are written defensivel
   authenticating reverse proxy or private network.
 * **No TLS.** Terminate TLS in front of the API if traffic leaves the host.
 * **OTLP receiver accepts any well-formed span.** It does not verify the sender.
+* **Fetch route has no caller authentication or private-address blocking.** Anyone who can
+  reach `POST /api/v1/fetch/kepler` can make TraceCarbon request an arbitrary `http`/`https`
+  URL (SSRF risk). Keep the default `127.0.0.1` bind and restrict the route at a proxy or
+  network layer before exposing the API; see [docs/SECURITY.md](docs/SECURITY.md).
 * **SQLite file is unencrypted** at rest; protect it with filesystem permissions.
 * **Redaction is heuristic.** A key name that does not match the patterns and is on the
   allow-list could still contain sensitive data; review your telemetry. Extra key

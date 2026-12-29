@@ -1,7 +1,9 @@
 # Architecture
 
 TraceCarbon is one Python package, one SQLite file and one static web UI. It has no
-background workers, no message broker and no outbound network calls.
+background workers and no message broker. Its only outbound network client is the
+explicitly invoked Kepler snapshot fetcher (`fetch.py`); nothing polls or phones home on a
+schedule, and measurement adapters themselves never touch the network.
 
 ## System context
 
@@ -17,6 +19,7 @@ flowchart LR
 
     subgraph TraceCarbon
         OTLP["POST /v1/traces\n(OTLP protobuf / JSON)"]
+        FETCH["fetch kepler /\nPOST /api/v1/fetch/kepler"]
         IMP["POST /api/v1/import\n(adapter registry)"]
         CORE[Core: units, schemas, correlation,\nallocation, SCI]
         DB[(SQLite\ntracecarbon.db)]
@@ -29,6 +32,7 @@ flowchart LR
     PJ --> IMP
     KP --> IMP
     GJ --> IMP
+    PROMPT[Prometheus-compatible\nquery_range endpoint] --> FETCH --> IMP
     IMP --> CORE --> DB
     DB --> API
     WEB --> API
@@ -47,7 +51,8 @@ live in pure modules.
 | Units | `units.py` | Dimension table, base units (J, W, gCO2e, gCO2e/kWh), conversion and normalisation |
 | Schemas | `schemas.py` | Pydantic v2 models, enums, evidence-class derivation, deterministic ids |
 | OTLP | `otlp.py` | Protobuf/JSON decode with `opentelemetry-proto`, ID normalisation, redaction policy |
-| Adapters | `adapters/*` | Pure functions `text → list[MeasurementObservation]`; registry metadata |
+| Adapters | `adapters/*` | Pure functions `text → list[MeasurementObservation]`; registry metadata; no network or database access |
+| Fetcher | `fetch.py` | The only outbound HTTP client: queries Prometheus `/api/v1/query_range`, validates the matrix, renders a timestamped Prometheus text snapshot and returns deterministic provenance for `raw_reference.extra`; the snapshot then goes through the pure Kepler parser |
 | Correlation | `correlation.py` | Strongest-identity matching, half-open overlap, ambiguity detection |
 | Allocation | `allocation.py` | Versioned `concurrent-equal-share/v1` policy, conservation accounting |
 | SCI | `sci.py` | Unit-safe calculation, incomplete-input refusal, SHA-256, Markdown export |
@@ -55,7 +60,7 @@ live in pure modules.
 | Demo | `demo.py` | Deterministic synthetic dataset, guarded seeding/reset |
 | Service | `service.py` | Orchestration used by both CLI and API; overview, traces, allocations |
 | API | `api/app.py` | FastAPI factory, routes, validation, static UI mount, security headers |
-| CLI | `cli.py` | `serve`, `import`, `correlate`, `allocate`, `sci calculate`, `adapters`, `demo`, `status` |
+| CLI | `cli.py` | `serve`, `import`, `fetch kepler`, `correlate`, `allocate`, `sci calculate`, `adapters`, `demo`, `status` |
 | Web UI | `apps/web` | React + TypeScript + Vite SPA |
 | Demo service | `apps/demo-service` | OTel-instrumented FastAPI service that exports OTLP/HTTP spans |
 
@@ -73,6 +78,13 @@ live in pure modules.
    CLI). The selected adapter validates and normalises rows into
    `MeasurementObservation`s. The deterministic `observation_id` makes re-import
    idempotent. Nothing is allocated automatically on import.
+   For a live Kepler counter, `tracecarbon fetch kepler` or `POST /api/v1/fetch/kepler`
+   first calls `fetch.fetch_kepler_snapshot`, which issues one `GET` to the configured
+   Prometheus-compatible `/api/v1/query_range`, validates the matrix response and renders a
+   timestamped Prometheus text snapshot. `service.import_kepler_fetch` then runs that text
+   through the same pure `kepler-prometheus` parser with the query URL, PromQL, range and
+   step in `ImportOptions.raw_extra`, so provenance lands in `raw_reference.extra` and the
+   adapter layer remains network-free.
 3. **Correlation.** `correlate_span` derives `correlated` / `ambiguous` / `unmatched`
    on demand against stored observations. It is shown in the UI and summaries but is not
    stored as evidence.
@@ -110,6 +122,7 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 | GET | `/api/v1/sci/reports/{report_id}` | One report with steps, warnings, hash and disclaimer |
 | GET | `/api/v1/sci/reports/{report_id}/export` | `?format=markdown` or `?format=json` attachment |
 | POST | `/api/v1/import` | Multipart measurement snapshot import with identity fields |
+| POST | `/api/v1/fetch/kepler` | Query a Prometheus-compatible `/api/v1/query_range` for a Kepler counter and import the rendered snapshot; returns `{"fetch": ..., "import": ...}` (`422` bad request or parser refusal, `502` upstream failure) |
 | POST | `/v1/traces` | OTLP/HTTP trace receiver (protobuf or JSON; optional gzip `Content-Encoding`, bounded by `TRACECARBON_MAX_OTLP_BYTES`) |
 
 **Conventions**
@@ -119,7 +132,8 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 * Time filters: ISO-8601 `start` and `end`; naive timestamps are treated as UTC.
 * Errors: FastAPI `{"detail": ...}`; `404` for missing resources, `422` for schema or
   semantic validation failures, `413` for oversized imports or OTLP bodies, `400` for
-  malformed OTLP, bad gzip or unsupported content encodings.
+  malformed OTLP, bad gzip or unsupported content encodings, `502` when the Kepler fetcher's
+  upstream endpoint fails or answers invalid JSON/shape.
 * Computed responses state their nature in `note`, `policy_note` or `allocated_note`.
 
 ## Storage
