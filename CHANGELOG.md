@@ -72,6 +72,10 @@ All notable changes to TraceCarbon are documented here. The format follows
   stub for success, NaN/Inf, escaped labels, HTTP errors, query errors, invalid JSON,
   non-matrix results, oversized bodies, timeouts, dropped connections, refused redirects,
   provenance, idempotent re-fetch, CLI and API error codes.
+* GitHub Actions run `52482514976` (commit `21852a4`): all six jobs green — Web UI,
+  Docker build with Trivy scan and Compose smoke test, and Python 3.11/3.12 on Ubuntu and
+  Windows (Dependency review skipped on push, as expected). First run including the Kepler
+  HTTP snapshot fetcher and its 220-test suite.
 * Local (Scaphandre pass): **158 Python tests passed**, 95 % coverage; ruff check/format
   and mypy clean; Vitest 14 passed; web lint/build/audit clean; feeder run on a fresh
   database stored 30 observations (12 from Scaphandre) with no documented secret value in
