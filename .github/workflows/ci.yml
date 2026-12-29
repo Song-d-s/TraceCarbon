@@ -118,7 +118,7 @@ jobs:
           print("health:", health["status"], storage)
           assert health["status"] == "ok", health
           assert storage["spans"] >= 20, storage
-          assert storage["observations"] >= 18, storage
+          assert storage["observations"] >= 30, storage
           assert storage["allocations"] >= 20, storage
           assert storage["sci_reports"] >= 1, storage
 

@@ -336,11 +336,25 @@ const ADAPTERS: AdaptersResponse = {
     {
       id: 'scaphandre-prometheus',
       name: 'Scaphandre Prometheus',
-      kind: 'file',
-      status: 'planned',
+      kind: 'import',
+      status: 'available',
       source: 'Scaphandre',
-      source_version_checked: 'v1.0.3',
+      source_version_checked: 'v1.0.3 (2026-07-17)',
       license: 'Apache-2.0',
+      capabilities: ['Parses timestamped Scaphandre Prometheus samples'],
+      limitations: ['Per-process power is an estimated share.'],
+      required_permissions: ['Read the exported file'],
+      sample_command: 'tracecarbon import scaphandre-prometheus scaphandre_snapshot.txt --host demo-host',
+      documentation_url: 'https://github.com/hubblo-org/scaphandre',
+    },
+    {
+      id: 'green-metrics-tool-export',
+      name: 'Green Metrics Tool measurement export',
+      kind: 'planned',
+      status: 'planned',
+      source: 'Green Metrics Tool',
+      source_version_checked: 'v5.0 (2026-12-09)',
+      license: 'AGPL-3.0 (upstream); TraceCarbon would import exported data only',
       capabilities: [],
       limitations: [],
       required_permissions: [],
@@ -348,8 +362,8 @@ const ADAPTERS: AdaptersResponse = {
       documentation_url: null,
     },
   ],
-  available: ['codecarbon-csv'],
-  planned: ['scaphandre-prometheus'],
+  available: ['codecarbon-csv', 'scaphandre-prometheus'],
+  planned: ['green-metrics-tool-export'],
 };
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -583,9 +597,11 @@ describe('Integrations page', () => {
     expect(await screen.findByRole('heading', { name: 'Bring your own evidence.' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'CodeCarbon CSV' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Scaphandre Prometheus' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Green Metrics Tool measurement export' })).toBeInTheDocument();
     expect(screen.getByText('Planned')).toBeInTheDocument();
-    expect(screen.getByText('Available')).toBeInTheDocument();
+    expect(screen.getAllByText('Available').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Modelled estimate, not a direct measurement.')).toBeInTheDocument();
+    expect(screen.getByText('Per-process power is an estimated share.')).toBeInTheDocument();
     expect(screen.getByText('POST /v1/traces')).toBeInTheDocument();
   });
 });

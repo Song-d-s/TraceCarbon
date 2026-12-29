@@ -11,6 +11,7 @@ from . import codecarbon as _codecarbon  # noqa: E402,F401
 from . import kepler as _kepler  # noqa: E402,F401
 from . import planned as _planned  # noqa: E402,F401
 from . import powerjoular as _powerjoular  # noqa: E402,F401
+from . import scaphandre as _scaphandre  # noqa: E402,F401
 from . import synthetic as _synthetic  # noqa: E402,F401
 from .base import ADAPTER_REGISTRY, AdapterError, AdapterInfo, ImportOptions, adapter_info, register
 from .generic_json import parse_generic_json  # noqa: E402
@@ -20,6 +21,7 @@ PARSERS = {
     "codecarbon-csv": _codecarbon.parse_codecarbon,
     "kepler-prometheus": _kepler.parse_kepler,
     "powerjoular-csv": _powerjoular.parse_powerjoular,
+    "scaphandre-prometheus": _scaphandre.parse_scaphandre,
     "generic-json": parse_generic_json,
 }
 

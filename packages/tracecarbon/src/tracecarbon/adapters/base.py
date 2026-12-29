@@ -25,7 +25,7 @@ class ImportOptions:
     process_pid: int | None = None
     source_version: str | None = None
     source_file: str | None = None
-    metric: str = "kepler_container_cpu_joules_total"
+    metric: str | None = None
     zone: str | None = "package"
 
     def target(self, **extra: object) -> ResourceIdentity:

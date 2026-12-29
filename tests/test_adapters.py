@@ -12,6 +12,7 @@ from tracecarbon.adapters import (
     generic_json,
     kepler,
     powerjoular,
+    scaphandre,
     synthetic,
 )
 from tracecarbon.schemas import EvidenceClass, MeasurementType
@@ -33,11 +34,24 @@ OPTS = ImportOptions(
 
 def test_registry_lists_available_and_planned_with_licenses():
     ids = {a["id"] for a in adapter_info()}
-    assert {"codecarbon-csv", "powerjoular-csv", "kepler-prometheus", "generic-json"} <= ids
+    assert {
+        "codecarbon-csv",
+        "powerjoular-csv",
+        "kepler-prometheus",
+        "scaphandre-prometheus",
+        "generic-json",
+    } <= ids
     planned = {a["id"] for a in adapter_info() if a["status"] == "planned"}
-    assert "scaphandre-prometheus" in planned
     assert "green-metrics-tool-export" in planned
-    assert set(PARSERS) == {"codecarbon-csv", "kepler-prometheus", "powerjoular-csv", "generic-json"}
+    assert "spanergy" in planned
+    assert "scaphandre-prometheus" not in planned
+    assert set(PARSERS) == {
+        "codecarbon-csv",
+        "kepler-prometheus",
+        "powerjoular-csv",
+        "scaphandre-prometheus",
+        "generic-json",
+    }
     for item in adapter_info():
         assert item["license"]
         assert item["limitations"]
@@ -294,6 +308,230 @@ def test_kepler_errors():
             'kepler_container_cpu_joules_total{container_id="c",zone="package"} 10 1000\n',
             ImportOptions(),
         )
+
+
+# ---------------------------------------------------------------------------
+# Scaphandre (Prometheus metrics with explicit timestamps)
+# ---------------------------------------------------------------------------
+
+SCAPHANDRE = """# HELP scaph_host_energy_microjoules Host energy
+# TYPE scaph_host_energy_microjoules counter
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 12000000000 1772366400000
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 12400000000 1772366410000
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 12820000000 1772366420000
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 13200000000 1772366430000
+# TYPE scaph_host_power_microwatts gauge
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 40000000 1772366400000
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 42000000 1772366410000
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 38000000 1772366420000
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 40000000 1772366430000
+# TYPE scaph_process_power_consumption_microwatts gauge
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=secret",container_id="ctr-1",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 6000000 1772366400000
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=secret",container_id="ctr-1",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 7500000 1772366410000
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=secret",container_id="ctr-1",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 5000000 1772366420000
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=secret",container_id="ctr-1",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 7000000 1772366430000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9",kubernetes_pod_namespace="shop",pid="5150"} 3000000 1772366400000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9",kubernetes_pod_namespace="shop",pid="5150"} 4000000 1772366410000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9",kubernetes_pod_namespace="shop",pid="5150"} 3500000 1772366420000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9",kubernetes_pod_namespace="shop",pid="5150"} 3200000 1772366430000
+scaph_process_power_consumption_microwatts{container_id="ctr-1",container_names="/storefront",exe="/bin/other",pid="4242"} NaN 1772366400000
+"""
+
+
+def test_scaphandre_host_energy_power_and_process_power():
+    options = ImportOptions(host_name="demo-host", source_file="scaphandre.txt")
+    obs = scaphandre.parse_scaphandre(SCAPHANDRE, options)
+    # 3 host-energy deltas + 3 host-power windows + 3 container process windows + 3 pod windows
+    assert len(obs) == 12
+
+    energy = [o for o in obs if o.hardware["metric"] == "scaph_host_energy_microjoules"]
+    assert [round(o.value, 6) for o in energy] == [400.0, 420.0, 380.0]
+    first = energy[0]
+    assert first.source == "scaphandre"
+    assert first.adapter == "scaphandre-prometheus"
+    assert first.measurement_type == MeasurementType.energy
+    assert first.unit == "J"
+    assert first.normalized_value == pytest.approx(400.0)
+    assert first.evidence_class == EvidenceClass.measured
+    assert first.method.value == "measured_hardware_counter"
+    assert first.direct_measurement is True
+    assert first.target.host_name == "demo-host"
+    assert first.duration_seconds() == pytest.approx(10.0)
+    assert first.period_start.timestamp() == pytest.approx(1772366400.0)
+    assert first.period_end.timestamp() == pytest.approx(1772366410.0)
+    assert first.hardware["value_source"] == "powercap_rapl_psys"
+    assert first.raw_reference.extra["counter_start_microjoules"] == pytest.approx(12_000_000_000.0)
+    assert first.raw_reference.extra["delta_microjoules"] == pytest.approx(400_000_000.0)
+    assert first.raw_reference.source_file == "scaphandre.txt"
+    assert any("RAPL" in lim for lim in first.quality.limitations)
+    assert any("non-finite" in w for w in first.quality.warnings)
+
+    host_power = [o for o in obs if o.hardware["metric"] == "scaph_host_power_microwatts"]
+    assert [o.value for o in host_power] == [pytest.approx(40.0), pytest.approx(42.0), pytest.approx(38.0)]
+    assert all(o.measurement_type == MeasurementType.power for o in host_power)
+    assert all(o.evidence_class == EvidenceClass.measured for o in host_power)
+    assert all(o.method.value == "measured_platform_telemetry" for o in host_power)
+    assert host_power[0].quality.grade.value == "medium"
+    assert host_power[0].normalized_value == pytest.approx(40.0)
+    assert host_power[0].raw_reference.extra["raw_value_microwatts"] == pytest.approx(40_000_000.0)
+
+    container = [
+        o
+        for o in obs
+        if o.hardware["metric"] == "scaph_process_power_consumption_microwatts"
+        and o.target.container_id == "ctr-1"
+    ]
+    assert len(container) == 3
+    assert [o.value for o in container] == [pytest.approx(6.0), pytest.approx(7.5), pytest.approx(5.0)]
+    proc = container[0]
+    assert proc.evidence_class == EvidenceClass.estimated
+    assert proc.method.value == "modeled_estimate"
+    assert proc.direct_measurement is False
+    assert proc.quality.grade.value == "low"
+    assert proc.target.container_name == "storefront"
+    assert proc.target.process_pid == 4242
+    assert proc.target.host_name == "demo-host"
+    assert proc.hardware["exe"] == "/usr/local/bin/storefront"
+    assert proc.hardware["container_scheduler"] == "docker"
+    assert proc.hardware["labels"]["cmdline"] == "[redacted]"
+    assert "secret" not in json.dumps(proc.model_dump(mode="json"))
+    assert proc.raw_reference.extra["labels"]["cmdline"] == "[redacted]"
+    assert any("Estimated, not measured per process" in lim for lim in proc.quality.limitations)
+    assert any("CPU usage share" in lim for lim in proc.quality.limitations)
+
+    pod = [o for o in obs if o.target.k8s_pod_name == "checkout-7c9"]
+    assert len(pod) == 3
+    assert [o.value for o in pod] == [pytest.approx(3.0), pytest.approx(4.0), pytest.approx(3.5)]
+    assert pod[0].target.k8s_pod_name == "checkout-7c9"
+    assert pod[0].target.k8s_namespace == "shop"
+    assert pod[0].target.k8s_node_name == "node-a"
+    # Explicit host option overrides the Kubernetes node as host_name.
+    assert pod[0].target.host_name == "demo-host"
+    assert pod[0].target.process_pid == 5150
+
+
+def test_scaphandre_metric_filter_and_explicit_identity_overrides():
+    options = ImportOptions(
+        metric=scaphandre.METRIC_PROCESS_POWER,
+        container_id="ctr-override",
+        container_name="override-name",
+        host_name="demo-host",
+        service_name="storefront",
+        source_file="scaphandre.txt",
+    )
+    obs = scaphandre.parse_scaphandre(SCAPHANDRE, options)
+    assert len(obs) == 6
+    assert all(o.hardware["metric"] == scaphandre.METRIC_PROCESS_POWER for o in obs)
+    # The container series keeps its labels (container_names) unless explicitly overridden.
+    assert {o.target.container_id for o in obs} == {"ctr-override"}
+    assert {o.target.container_name for o in obs} == {"override-name"}
+    assert {o.target.host_name for o in obs} == {"demo-host"}
+    assert {o.target.service_name for o in obs} == {"storefront"}
+    assert {o.adapter for o in obs} == {"scaphandre-prometheus"}
+
+
+def test_scaphandre_accepts_all_and_omitted_metric_filter():
+    options = ImportOptions(host_name="demo-host")
+    assert len(scaphandre.parse_scaphandre(SCAPHANDRE, options)) == 12
+    for raw in ("", "all", "*", "ALL"):
+        filtered = ImportOptions(host_name="demo-host", metric=raw)
+        assert len(scaphandre.parse_scaphandre(SCAPHANDRE, filtered)) == 12
+
+
+def test_scaphandre_requires_timestamps_and_rejects_unstamped_scrapes():
+    unstamped = "scaph_host_power_microwatts 40000000\nscaph_host_power_microwatts 42000000\n"
+    with pytest.raises(AdapterError, match="no timestamp"):
+        scaphandre.parse_scaphandre(unstamped, ImportOptions(host_name="demo-host"))
+
+
+def test_scaphandre_errors_are_specific():
+    with pytest.raises(AdapterError, match="unsupported Scaphandre metric"):
+        scaphandre.parse_scaphandre(SCAPHANDRE, ImportOptions(host_name="h", metric="scaph_other_watts"))
+    with pytest.raises(AdapterError, match="no supported Scaphandre metrics"):
+        scaphandre.parse_scaphandre("other_metric 1 1000\n", ImportOptions(host_name="h"))
+    # A supported metric that is absent from a snapshot that contains another supported metric:
+    with pytest.raises(AdapterError, match="no samples of metric"):
+        scaphandre.parse_scaphandre(
+            "scaph_host_power_microwatts 40000000 1000\nscaph_host_power_microwatts 41000000 2000\n",
+            ImportOptions(host_name="h", metric=scaphandre.METRIC_HOST_ENERGY),
+        )
+    with pytest.raises(AdapterError, match="negative value"):
+        scaphandre.parse_scaphandre(
+            "scaph_host_power_microwatts -1 1000\nscaph_host_power_microwatts 1 2000\n",
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="invalid value"):
+        scaphandre.parse_scaphandre(
+            "scaph_host_power_microwatts abc 1000\nscaph_host_power_microwatts 1 2000\n",
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="no host, container or process identity"):
+        scaphandre.parse_scaphandre(
+            "scaph_host_power_microwatts 40000000 1000\nscaph_host_power_microwatts 41000000 2000\n",
+            ImportOptions(),
+        )
+    with pytest.raises(AdapterError, match="no usable timestamped samples"):
+        scaphandre.parse_scaphandre(
+            "scaph_host_power_microwatts NaN 1000\nscaph_host_power_microwatts NaN 2000\n",
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="no Scaphandre observations"):
+        scaphandre.parse_scaphandre(
+            "scaph_host_power_microwatts 40000000 1000\n", ImportOptions(host_name="h")
+        )
+    with pytest.raises(AdapterError, match="no Scaphandre observations"):
+        # Only zero-delta counter samples -> nothing to import.
+        scaphandre.parse_scaphandre(
+            "scaph_host_energy_microjoules 1000 1000\nscaph_host_energy_microjoules 1000 2000\n",
+            ImportOptions(host_name="h"),
+        )
+
+
+def test_scaphandre_counter_resets_gaps_and_duplicate_timestamps():
+    text = (
+        "scaph_host_energy_microjoules 1000000 1000\n"
+        "scaph_host_energy_microjoules 2000000 2000\n"
+        "scaph_host_energy_microjoules 500000 3000\n"
+        "scaph_host_energy_microjoules 1500000 4000\n"
+        "scaph_host_energy_microjoules 1500000 4000\n"
+        "scaph_host_power_microwatts 10000000 1000\n"
+        "scaph_host_power_microwatts 10000000 2000\n"
+        "scaph_host_power_microwatts 10000000 3000\n"
+        "scaph_host_power_microwatts 10000000 2000\n"
+    )
+    obs = scaphandre.parse_scaphandre(
+        text, ImportOptions(host_name="h", metric=scaphandre.METRIC_HOST_ENERGY)
+    )
+    assert len(obs) == 2
+    assert [o.value for o in obs] == [pytest.approx(1.0), pytest.approx(1.0)]
+    assert any("counter reset" in w for w in obs[0].quality.warnings)
+    assert any("non-increasing" in w for w in obs[0].quality.warnings)
+
+    # A long sampling gap on a gauge window is kept but flagged.
+    gauge = (
+        "scaph_host_power_microwatts 10000000 0\n"
+        "scaph_host_power_microwatts 10000000 1000\n"
+        "scaph_host_power_microwatts 10000000 101000\n"
+        "scaph_host_power_microwatts 10000000 102000\n"
+    )
+    powers = scaphandre.parse_scaphandre(
+        gauge, ImportOptions(host_name="h", metric=scaphandre.METRIC_HOST_POWER)
+    )
+    assert len(powers) == 3
+    assert any("sampling gap" in w for w in powers[1].quality.warnings)
+    assert not any("sampling gap" in w for w in powers[0].quality.warnings)
+
+
+def test_scaphandre_example_fixture_imports_with_sample_command_shape():
+    from pathlib import Path
+
+    fixture = Path(__file__).resolve().parent.parent / "examples" / "scaphandre" / "scaphandre_snapshot.txt"
+    text = fixture.read_text(encoding="utf-8")
+    obs = scaphandre.parse_scaphandre(text, ImportOptions(host_name="demo-host", source_file=fixture.name))
+    assert len(obs) == 12
+    assert any(o.evidence_class == EvidenceClass.estimated for o in obs)
+    assert any(o.evidence_class == EvidenceClass.measured for o in obs)
+    assert "synthetic-secret-value" not in json.dumps([o.model_dump(mode="json") for o in obs])
 
 
 # ---------------------------------------------------------------------------

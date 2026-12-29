@@ -36,28 +36,6 @@ def _planned(
 
 
 _planned(
-    id="scaphandre-prometheus",
-    name="Scaphandre (Prometheus / JSON exporter)",
-    source="Scaphandre",
-    source_version="v1.0.3 (2026-07-17)",
-    license_name="Apache-2.0",
-    capabilities=[
-        "Planned: scrape scaphandre_power_watts / process-scope power series and import them as power windows",
-        "Planned: map process or cgroup scope to container identity",
-    ],
-    limitations=[
-        "Not implemented in this release. Scaphandre reads RAPL/powercap or MSR counters on Linux; Windows and "
-        "macOS host sensors are not supported by upstream.",
-        "Per-process splitting is an estimate derived from CPU time between scrapes.",
-    ],
-    required_permissions=[
-        "Host powercap/RAPL access (often root or a dedicated group) on Linux. TraceCarbon only imports an "
-        "exported snapshot today and needs no host permissions itself.",
-    ],
-    documentation_url="https://github.com/hubblo-org/scaphandre",
-)
-
-_planned(
     id="green-metrics-tool-export",
     name="Green Metrics Tool measurement export",
     source="Green Metrics Tool",

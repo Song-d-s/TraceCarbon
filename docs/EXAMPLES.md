@@ -64,6 +64,42 @@ scrapes for container `ctr-storefront-01` over 12:00:00–12:00:10Z. Importing
 Container identity comes from the series labels (`container_id=ctr-storefront-01`,
 `node_name=demo-host`); add `--service storefront` if you want the service recorded too.
 
+### Scaphandre Prometheus snapshot (host measured, process estimated)
+
+`examples/scaphandre/scaphandre_snapshot.txt` is a **synthetic** Prometheus text snapshot
+shaped like Scaphandre v1.0.3 metrics stored by Prometheus: four samples at 10 s spacing
+(12:00:00–12:00:30Z, `1772366400000`–`1772366430000` ms) for each of three series.
+
+```powershell
+.\.venv\Scripts\tracecarbon.exe import scaphandre-prometheus `
+  examples/scaphandre/scaphandre_snapshot.txt --db data/examples.db --host demo-host
+```
+
+Expected: `inserted: 12`:
+
+* `scaph_host_energy_microjoules` counter deltas → three host energy windows of
+  400 J, 420 J and 380 J, evidence `measured` (`measured_hardware_counter`);
+* `scaph_host_power_microwatts` gauge → three host power windows of 40 W, 42 W and 38 W,
+  evidence `measured` (`measured_platform_telemetry`);
+* `scaph_process_power_consumption_microwatts` for `ctr-storefront-01` (`pid 4242`) → three
+  process power windows of 6.0 W, 7.5 W and 5.0 W, evidence `estimated`
+  (`modeled_estimate`, quality `low`) because Scaphandre splits host power by CPU-time share;
+* the same metric for a Kubernetes pod (`checkout-7c9` in namespace `shop` on `node-a`,
+  `pid 5150`) → three windows of 3.0 W, 4.0 W and 3.5 W, also `estimated`.
+
+The fixture deliberately includes a `cmdline` containing `--api-key=synthetic-secret-value`;
+the importer stores `cmdline` as `[redacted]` in `hardware.labels` and
+`raw_reference.extra.labels` (as it does for any credential-like label). The file's
+`cmdline` is dropped/redacted; `raw_reference.extra` keeps counters/samples and the
+redacted label map. Use `--metric scaph_host_energy_microjoules` (or any one supported
+metric) to import only one kind; omit `--metric` or pass `all` for all supported series
+present.
+
+A raw Scaphandre `/metrics` scrape has **no sample timestamps** (Scaphandre's Prometheus
+exporter does not write them). Such input is rejected with an explanatory error: the series
+must come from Prometheus-stored/federated/exported samples with explicit millisecond
+timestamps and at least two samples per series.
+
 ### Generic JSON
 
 `examples/generic/observations.json` shows three observations: an estimated energy
@@ -233,7 +269,7 @@ Services (see `docker-compose.yml`):
 | `demo-measurements` | One-shot container (`deploy/demo-measurements/send_examples.py`) that imports the example snapshots, drives four synthetic checkouts, posts a current-window synthetic observation, runs the allocation policy and stores one synthetic SCI report | none |
 
 After `demo-measurements` exits with code 0, open <http://127.0.0.1:8420>: the ledger
-should show `checkout-demo` traces from the Collector, observations from all four available
+should show `checkout-demo` traces from the Collector, observations from all five available
 adapters, synthetic labels, one latest allocation run and one complete synthetic SCI report
 (`62.5 gCO2e per synthetic checkout request`, R = 4, all three inputs labelled synthetic).
 Everything it creates is synthetic. The stack is for evaluation only.
@@ -247,8 +283,9 @@ with `DEMO_SERVICE_URL` and the same container/host values.
 The Compose stack was executed for real on Docker Desktop and on GitHub's Ubuntu runner
 (CI smoke test) on 2026-12-29: `demo-measurements` exited 0, 4 `checkout-demo` traces
 (20 spans) arrived through the OpenTelemetry Collector (gzip OTLP/HTTP), the allocation
-run covered 6 of 18 observations / 20 spans, and the synthetic SCI report was stored as
-`complete`. The feeder waits until all five spans of each trace are visible before it
-allocates. The Collector forwards compressed requests, which is why `POST /v1/traces`
+run covered 6 of 18 observations / 20 spans at that time, and the synthetic SCI report was
+stored as `complete`. The feeder now also imports the synthetic Scaphandre snapshot
+(12 observations, raising the total to 30) and still waits until all five spans of each
+trace are visible before it allocates. The Collector forwards compressed requests, which is why `POST /v1/traces`
 accepts `Content-Encoding: gzip`. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for measured
 numbers and caveats.

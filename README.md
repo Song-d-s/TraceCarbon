@@ -132,10 +132,11 @@ Available adapters (all tested with synthetic fixtures):
 | `codecarbon-csv` | CodeCarbon `emissions.csv` | `estimated` (CodeCarbon runs are modelled) | CodeCarbon v3.3.3, MIT |
 | `powerjoular-csv` | PowerJoular system or process CSV | `measured` for system power; process CPU power only | PowerJoular 2.0.0, GPL-3.0 (format import only) |
 | `kepler-prometheus` | Prometheus text snapshot of `kepler_container_cpu_joules_total` | `measured` | Kepler v0.14.3, Apache-2.0 |
+| `scaphandre-prometheus` | Prometheus text snapshot of timestamped Scaphandre host/process power or energy metrics | `measured` for host energy/power; `estimated` for per-process power | Scaphandre v1.0.3, Apache-2.0 |
 | `generic-json` | Documented JSON observation shape | Derived per item from declared method/direct status | Your exporter |
 
-Planned and listed honestly as `planned` (no parser yet): `scaphandre-prometheus`,
-`green-metrics-tool-export`, `spanergy`.
+Planned and listed honestly as `planned` (no parser yet): `green-metrics-tool-export`,
+`spanergy`.
 
 ```powershell
 # CodeCarbon CSV (estimated)
@@ -149,6 +150,11 @@ tracecarbon import powerjoular-csv examples/powerjoular/system.csv `
 # Kepler Prometheus snapshot (container identity comes from the series labels)
 tracecarbon import kepler-prometheus examples/kepler/kepler_snapshot.txt `
   --db data/examples.db --metric kepler_container_cpu_joules_total --zone package
+
+# Scaphandre host/process metrics from a timestamped Prometheus-stored snapshot.
+# Scaphandre's own /metrics exporter emits no timestamps, so untimestamped scrapes are refused.
+tracecarbon import scaphandre-prometheus examples/scaphandre/scaphandre_snapshot.txt `
+  --db data/examples.db --host demo-host
 
 # Generic JSON observations
 tracecarbon import generic-json examples/generic/observations.json --db data/examples.db
@@ -229,7 +235,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 150 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 158 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -266,7 +272,10 @@ the full Compose stack as a smoke test, and dependency review. See
   validates shape, not truthfulness. The same applies to SCI declarations.
 - GSF SCI-for-OpenTelemetry semantic conventions are a Pre-Draft and are not adopted as a
   wire contract; see ADR-012.
-- Scaphandre, Green Metrics Tool and Spanergy adapters are planned, not implemented.
+- Green Metrics Tool and Spanergy adapters are planned, not implemented.
+- The Scaphandre adapter reads timestamped Prometheus text snapshots; Scaphandre's raw
+  `/metrics` output has no sample timestamps and is rejected rather than given invented
+  windows. Per-process Scaphandre power is recorded as an `estimated` share of host power.
 - Browser check verified with Microsoft Edge on Windows; other browsers are not exercised
   by the scripted check.
 
@@ -275,8 +284,9 @@ the full Compose stack as a smoke test, and dependency review. See
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** add a Scaphandre Prometheus adapter and a Kepler HTTP snapshot fetcher;
-  broaden browser checks; run the browser e2e check in CI against the Compose stack.
+* **Now (v0.1.x):** add a Kepler HTTP snapshot fetcher; broaden browser checks to
+  Firefox/Chromium; run the browser e2e check in CI against the Compose stack. (A Scaphandre
+  Prometheus-snapshot adapter is now available; live scraping is not built in.)
 * **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
   same conservation checks; per-service multi-window allocation summaries; optional
   token/auth for the API; CSV export of observations and allocations; operator retention

@@ -491,7 +491,7 @@ def create_app(
                 "k8s_namespace": namespace,
                 "service_name": service,
                 "process_pid": process_pid,
-                "metric": metric or "kepler_container_cpu_joules_total",
+                "metric": metric,
                 "zone": zone if zone is not None else "package",
                 "source_version": source_version,
                 "source_file": file.filename,

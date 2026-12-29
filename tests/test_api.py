@@ -143,9 +143,10 @@ def test_adapters_lists_available_and_planned(client):
         "codecarbon-csv",
         "powerjoular-csv",
         "kepler-prometheus",
+        "scaphandre-prometheus",
         "generic-json",
     }
-    assert {"scaphandre-prometheus", "green-metrics-tool-export"} <= set(body["planned"])
+    assert {"green-metrics-tool-export", "spanergy"} <= set(body["planned"])
     for adapter in body["adapters"]:
         assert adapter["limitations"], adapter["id"]
 
@@ -575,6 +576,38 @@ def test_import_kepler_snapshot_without_identity_flags(client):
     assert preview["normalized_unit"] == "J"
 
 
+def test_import_scaphandre_snapshot_keeps_evidence_split(client):
+    snapshot = (
+        'scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 1000000 1772366400000\n'
+        'scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 4000000 1772366410000\n'
+        'scaph_process_power_consumption_microwatts{pid="42",exe="/srv/app",'
+        'cmdline="/srv/app --token=synthetic-api-value"} 6000000 1772366400000\n'
+        'scaph_process_power_consumption_microwatts{pid="42",exe="/srv/app",'
+        'cmdline="/srv/app --token=synthetic-api-value"} 7000000 1772366410000\n'
+    )
+    ok = _import(client, "scaphandre-prometheus", snapshot, "scaphandre.txt", host="node-s")
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["inserted"] == 2
+    assert body["evidence_classes"] == ["estimated", "measured"]
+    stored = client.get("/api/v1/measurements?source=scaphandre").json()
+    assert stored["total"] == 2
+    by_type = {m["measurement_type"]: m for m in stored["measurements"]}
+    assert by_type["energy"]["evidence_class"] == "measured"
+    assert by_type["energy"]["normalized_value"] == pytest.approx(3.0)
+    assert by_type["energy"]["target"]["host_name"] == "node-s"
+    assert by_type["power"]["evidence_class"] == "estimated"
+    assert by_type["power"]["target"]["process_pid"] == 42
+    assert by_type["power"]["target"]["host_name"] == "node-s"
+    assert "synthetic-api-value" not in json.dumps(stored)
+
+    # A raw scrape with no timestamps is refused with an explanation, not given invented times.
+    untimestamped = 'scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 4000000\n'
+    refused = _import(client, "scaphandre-prometheus", untimestamped, "raw.txt", host="node-s")
+    assert refused.status_code == 422
+    assert "timestamp" in refused.json()["detail"].lower()
+
+
 def test_import_errors(client):
     unknown = _import(client, "not-an-adapter", CODECARBON, "x.csv", host="h")
     assert unknown.status_code == 422
@@ -584,7 +617,7 @@ def test_import_errors(client):
     not_utf8 = _import(client, "powerjoular-csv", b"\xff\xfe\x00", "x.csv", host="h")
     assert not_utf8.status_code == 422
     assert "UTF-8" in not_utf8.json()["detail"]
-    planned = _import(client, "scaphandre-prometheus", "data", "x.txt", host="h")
+    planned = _import(client, "green-metrics-tool-export", "data", "x.txt", host="h")
     assert planned.status_code == 422
 
 

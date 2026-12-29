@@ -38,7 +38,7 @@ explicit policy, and produce an SCI draft that shows its work.
 |---|---|---|
 | Energy estimate of a Python run | CodeCarbon | A span-level ledger that imports CodeCarbon rows *as estimates* and shows which traces they overlap; no pretence that CodeCarbon is per-request. |
 | Kubernetes container energy | Kepler dashboards | Trace correlation, conflict-aware identity matching, conservation accounting and SCI drafts built from Kepler deltas. |
-| Host/process power on Linux | PowerJoular / Scaphandre | CSV / Prometheus snapshot import with sampling-gap flags and provenance; PowerJoular format only (no GPL code). |
+| Host/process power on Linux | PowerJoular / Scaphandre | CSV / timestamped Prometheus snapshot import with sampling-gap flags and provenance. PowerJoular format only (no GPL code). Scaphandre host energy/power stays `measured`, per-process power is labelled `estimated` (CPU-share split), `cmdline` is redacted, and untimestamped `/metrics` scrapes are refused. |
 | Container energy measurement for a scenario | Green Metrics Tool | Complementary: GMT measures a scenario; TraceCarbon can ingest exports (planned) and narrate them per trace. |
 | Trace-level energy allocation research | Spanergy | A maintained, tested, versioned policy `concurrent-equal-share/v1` with the same equal-share idea and explicit unattributed accounting. |
 | SCI formula calculation | Spreadsheet | Unit-safe calculation, refusal on missing inputs, evidence-class warnings, hashed report and Markdown export. |

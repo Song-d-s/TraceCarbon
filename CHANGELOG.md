@@ -8,9 +8,23 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **`scaphandre-prometheus` adapter** (Scaphandre v1.0.3, Apache-2.0; format import only) for
+  Prometheus text snapshots with explicit millisecond timestamps:
+  `scaph_host_energy_microjoules` counter deltas → joules (`measured`),
+  `scaph_host_power_microwatts` and `scaph_process_power_consumption_microwatts` gauges →
+  left-sample power windows in watts (host power `measured`; per-process power `estimated`,
+  `modeled_estimate`, quality `low`, because Scaphandre derives it from CPU-usage share).
+  Labels map to `container_id`/`container_name`, Kubernetes pod/namespace/node, and process
+  `pid`; explicit importer options override labels. `cmdline` and credential-like label
+  values are stored as `[redacted]`. At least two timestamped samples per series are
+  required; Scaphandre's raw `/metrics` output carries no timestamps and is refused with an
+  explanatory error. `--metric` is optional (omit or `all` for every supported metric
+  present; otherwise one supported metric name). New synthetic example
+  `examples/scaphandre/scaphandre_snapshot.txt` and tests; the Compose feeder imports it and
+  the CI smoke assertion is raised to `observations >= 30`.
 * CI `docker` job now runs a **Compose smoke test** on the GitHub runner: `docker compose
   up -d --build`, wait for the one-shot `demo-measurements` container, assert through the
-  API that 20 spans / 18 observations / 20 allocations / 1 complete SCI report and 4
+  API that 20 spans / 30 observations / 20 allocations / 1 complete SCI report and 4
   `checkout-demo` traces are stored, then `docker compose down -v --remove-orphans`.
 * The Compose feeder now stores one **synthetic SCI report** (`POST /api/v1/sci/calculate`,
   R = 4 driven checkout requests, energy 0.5 kWh, intensity 200 gCO2e/kWh, embodied
@@ -19,6 +33,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Changed
 
+* `ImportOptions.metric` now defaults to `None` instead of a Kepler metric name. Kepler
+  still defaults to `kepler_container_cpu_joules_total` inside its parser; the CLI and API
+  pass `--metric` through unchanged so Scaphandre can import all supported metrics present.
+  Kepler `--zone` still defaults to `package`.
 * The feeder's `_wait_for_traces` now waits until every driven trace reports all five
   spans before running allocation. The demo service exports spans in a batch, so a trace
   could previously appear with only its root span and the allocation missed later
@@ -26,6 +44,9 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Local: **158 Python tests passed**, 95 % coverage; ruff check/format and mypy clean;
+  Vitest 14 passed; web lint/build/audit clean; feeder run on a fresh database stored 30
+  observations (12 from Scaphandre) with no documented secret value in the stored rows.
 * GitHub Actions run `52471234247` (commit `b8d7887`): all six jobs green, including the
   Compose smoke test on `ubuntu-latest` (feeder exit 0; allocation run
   `alr_f362931ddfce4d09` with 6/18 observations, 20 spans, 50.250 J allocated, 11,009.750 J

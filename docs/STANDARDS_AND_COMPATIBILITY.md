@@ -87,7 +87,7 @@ are dropped even when `TRACECARBON_STORE_ALL_ATTRIBUTES=true`. See
 | PowerJoular | system CSV (`Timestamp,CPU Usage,Total Power,CPU Power,GPU Power`) and process CSV (`Timestamp,CPU Usage,CPU Power`) | 2.0.0 (2026-12-03) | `measured` | Available (format only) |
 | Kepler | Prometheus text exposition snapshot of `kepler_container_cpu_joules_total` (or `--metric`), one `zone` per run | v0.14.3 (2026-12-04) | `measured` | Available |
 | Generic JSON | documented array/object schema | internal v1 | caller declares method; class derived | Available |
-| Scaphandre | Prometheus/JSON | v1.0.3 (2026-07-17) | n/a | **Planned** |
+| Scaphandre | Prometheus text exposition snapshot with timestamps for `scaph_host_energy_microjoules` (counter), `scaph_host_power_microwatts` (gauge), `scaph_process_power_consumption_microwatts` (gauge); optional `--metric` filter | v1.0.3 (2026-07-17) | `measured` (host energy/power); `estimated` (per-process power) | Available (snapshots only; raw `/metrics` has no timestamps and is rejected; JSON exporter not implemented) |
 | Green Metrics Tool | export | v5.0 (2026-12-09) | n/a | **Planned** |
 | Spanergy | enriched span attributes | arXiv:2607.24902 | n/a | **Planned** |
 

@@ -46,22 +46,37 @@ endpoint.
 Adapters are pure functions from text to observations. They never call the network,
 never read the database and never modify the input. The CLI and API use the same parsers.
 
-| Adapter id | Source / version checked (2026-12-27) | Input | Evidence class | Quality | Notes |
+| Adapter id | Source / version checked | Input | Evidence class | Quality | Notes |
 |---|---|---|---|---|---|
-| `codecarbon-csv` | CodeCarbon v3.3.3 (MIT) | `emissions.csv` | `estimated` | medium | Uses `energy_consumed` (kWh) or falls back to `cpu_energy + gpu_energy + ram_energy`. CodeCarbon is a tracked-run estimate; RAM power is modelled. `timestamp` (UTC) + `duration` gives the window. Hostname is not in the CSV and must be supplied by the operator. |
-| `powerjoular-csv` | PowerJoular 2.0.0 (GPL-3.0, **format only**) | System CSV or process CSV | `measured` | medium | Each pair of consecutive samples becomes a window at average power `P` watts. System file uses `Total Power`; process file uses `CPU Power`. `CPU Usage` is retained in raw reference. Gaps larger than 3× median are flagged in warnings. |
-| `kepler-prometheus` | Kepler v0.14.3 (Apache-2.0) | Prometheus text exposition snapshot | `measured` | medium | Reads one cumulative counter (default `kepler_container_cpu_joules_total`) for one `--metric` and one `--zone`. Consecutive samples for the same label set produce a delta; negative deltas (counter reset) are skipped with a warning. Labels map to `container_id`, `container_name`, `pod`, `node`, `zone`. |
+| `codecarbon-csv` | CodeCarbon v3.3.3 (MIT), checked 2026-12-27 | `emissions.csv` | `estimated` | medium | Uses `energy_consumed` (kWh) or falls back to `cpu_energy + gpu_energy + ram_energy`. CodeCarbon is a tracked-run estimate; RAM power is modelled. `timestamp` (UTC) + `duration` gives the window. Hostname is not in the CSV and must be supplied by the operator. |
+| `powerjoular-csv` | PowerJoular 2.0.0 (GPL-3.0, **format only**), checked 2026-12-27 | System CSV or process CSV | `measured` | medium | Each pair of consecutive samples becomes a window at average power `P` watts. System file uses `Total Power`; process file uses `CPU Power`. `CPU Usage` is retained in raw reference. Gaps larger than 3× median are flagged in warnings. |
+| `kepler-prometheus` | Kepler v0.14.3 (Apache-2.0), checked 2026-12-27 | Prometheus text exposition snapshot | `measured` | medium | Reads one cumulative counter (default `kepler_container_cpu_joules_total`) for one `--metric` and one `--zone`. Consecutive samples for the same label set produce a delta; negative deltas (counter reset) are skipped with a warning. Labels map to `container_id`, `container_name`, `pod`, `node`, `zone`. |
+| `scaphandre-prometheus` | Scaphandre v1.0.3 (Apache-2.0), checked 2026-12-29 | Prometheus text exposition snapshot with explicit millisecond timestamps | `measured` for host energy/power; `estimated` for per-process power | medium (host); low (process) | Reads `scaph_host_energy_microjoules` (counter Δ → J), `scaph_host_power_microwatts` and `scaph_process_power_consumption_microwatts` (gauge → W, left sample held over `[t_i, t_{i+1})`). Omit `--metric` (or pass `all`) to import every supported metric present; otherwise one supported metric name filters. Requires ≥ 2 timestamped samples per series. Scaphandre's own `/metrics` exporter writes **no timestamps** (verified in `src/exporters/prometheus.rs` at v1.0.3), so only a Prometheus-stored/federated/exported snapshot works; untimestamped input is refused with an explanation. Host energy/power are sensor/platform telemetry. Scaphandre computes per-process power as host power change × the process's CPU-usage share between scrapes, so the adapter stores it as `estimated` / `modeled_estimate`, `direct_measurement=false`, quality `low`, and says so in every limitation list. |
 | `generic-json` | TraceCarbon schema v1 | JSON array or `{"observations": [...]}` | derived from `method` + `direct_measurement` | caller-supplied | For custom instrumentation. The caller declares method and directness; a contradictory `evidence_class` is rejected. |
 | `synthetic.fixture` | internal | n/a | `synthetic` | unknown | Demo generator only; every observation carries the synthetic warning and limitations. |
 
-**Planned, not implemented:** `scaphandre-prometheus`, `green-metrics-tool-export`,
-`spanergy`. They appear in `/api/v1/adapters` with `status: "planned"` so the UI and CLI
-tell the truth about coverage. Importing them fails with an explicit error.
+**Planned, not implemented:** `green-metrics-tool-export`, `spanergy`. They appear in
+`/api/v1/adapters` with `status: "planned"` so the UI and CLI tell the truth about coverage.
+Importing them fails with an explicit error.
+
+### Scaphandre identity and label handling
+
+Series labels map to resource identity as follows: `container_id` → `container_id`
+(runtime prefix stripped by the schema normaliser); `container_names` → `container_name`
+(leading `/` removed; first name if several); `kubernetes_pod_name` → `k8s_pod_name`;
+`kubernetes_pod_namespace` → `k8s_namespace`; `kubernetes_node_name` → `k8s_node_name` and,
+unless overridden, `host_name`; for process power only, `pid` → `process_pid`. Explicit
+importer options (`--host`, `--container-id`, `--service`, …) override labels. `instance`
+is kept only as a label and is never assumed to be a host. `exe` is retained in `hardware`.
+Free-form `cmdline` and any label whose key looks credential-like (`secret`, `token`,
+`password`, `credential`, `api_key`, `authorization`, `cookie`, `command`) are stored as
+`[redacted]` in both `hardware.labels` and `raw_reference.extra.labels`. Series carrying no
+host, container or process identity are rejected rather than stored untargeted.
 
 ### Licence notes
 
-* CodeCarbon (MIT) and Kepler (Apache-2.0) are permissively licensed; only their file
-  formats are read.
+* CodeCarbon (MIT), Kepler (Apache-2.0) and Scaphandre (Apache-2.0) are permissively
+  licensed; only their exported text formats are read.
 * PowerJoular is **GPL-3.0**. TraceCarbon contains no PowerJoular code; it parses CSV text
   the operator exports from PowerJoular.
 * Green Metrics Tool is **AGPL-3.0**. No code is copied or linked. A future adapter would

@@ -113,7 +113,7 @@ def cmd_import(args: argparse.Namespace) -> int:
             process_pid=args.pid,
             source_version=args.source_version,
             source_file=filename,
-            metric=args.metric or "kepler_container_cpu_joules_total",
+            metric=args.metric,
             zone=args.zone if args.zone is not None else "package",
         )
         result = import_text(db, args.adapter, text, options=options)
@@ -318,7 +318,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_import.add_argument("adapter", help="adapter id, see `tracecarbon adapters`")
     p_import.add_argument("file", help="snapshot file path, or - for stdin")
     _identity_args(p_import)
-    p_import.add_argument("--metric", help="Kepler metric name (default kepler_container_cpu_joules_total)")
+    p_import.add_argument(
+        "--metric",
+        help=(
+            "Metric name to import: for Kepler defaults to kepler_container_cpu_joules_total; "
+            "for Scaphandre optional (default: all supported metrics present)"
+        ),
+    )
     p_import.add_argument("--zone", help="Kepler zone label to import (default package)")
     p_import.add_argument("--preview", action="store_true", help="include the first imported observations")
     p_import.set_defaults(func=cmd_import)

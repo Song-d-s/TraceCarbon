@@ -1,0 +1,26 @@
+# SYNTHETIC, illustrative Prometheus text snapshot shaped like Scaphandre v1.0.3 metrics
+# stored by Prometheus (explicit millisecond timestamps). Not a measurement of any real host.
+# Scaphandre's own /metrics endpoint emits no timestamps; see docs/MEASUREMENT_AND_ATTRIBUTION.md.
+# Timestamps: 2026-03-01T12:00:00Z .. 2026-03-01T12:00:30Z (10 s scrapes).
+# HELP scaph_host_energy_microjoules Host energy from RAPL/powercap (microjoules, counter)
+# TYPE scaph_host_energy_microjoules counter
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 12000000000 1772366400000
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 12400000000 1772366410000
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 12820000000 1772366420000
+scaph_host_energy_microjoules{value_source="powercap_rapl_psys"} 13200000000 1772366430000
+# HELP scaph_host_power_microwatts Host power (microwatts, gauge)
+# TYPE scaph_host_power_microwatts gauge
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 40000000 1772366400000
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 42000000 1772366410000
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 38000000 1772366420000
+scaph_host_power_microwatts{value_source="powercap_rapl_psys"} 40000000 1772366430000
+# HELP scaph_process_power_consumption_microwatts Estimated per-process power (microwatts, gauge)
+# TYPE scaph_process_power_consumption_microwatts gauge
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=synthetic-secret-value",container_id="ctr-storefront-01",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 6000000 1772366400000
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=synthetic-secret-value",container_id="ctr-storefront-01",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 7500000 1772366410000
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=synthetic-secret-value",container_id="ctr-storefront-01",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 5000000 1772366420000
+scaph_process_power_consumption_microwatts{cmdline="/usr/local/bin/storefront --api-key=synthetic-secret-value",container_id="ctr-storefront-01",container_names="/storefront",container_runtime="containerd",container_scheduler="docker",exe="/usr/local/bin/storefront",pid="4242"} 7000000 1772366430000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9d8f",kubernetes_pod_namespace="shop",pid="5150"} 3000000 1772366400000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9d8f",kubernetes_pod_namespace="shop",pid="5150"} 4000000 1772366410000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9d8f",kubernetes_pod_namespace="shop",pid="5150"} 3500000 1772366420000
+scaph_process_power_consumption_microwatts{exe="/srv/checkout",kubernetes_node_name="node-a",kubernetes_pod_name="checkout-7c9d8f",kubernetes_pod_namespace="shop",pid="5150"} 3200000 1772366430000

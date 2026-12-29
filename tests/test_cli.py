@@ -81,7 +81,8 @@ def test_adapters_command_lists_registry(capsys):
     assert code == 0
     ids = {r["id"]: r for r in rows}
     assert ids["codecarbon-csv"]["status"] == "available"
-    assert ids["scaphandre-prometheus"]["status"] == "planned"
+    assert ids["scaphandre-prometheus"]["status"] == "available"
+    assert ids["green-metrics-tool-export"]["status"] == "planned"
     assert ids["powerjoular-csv"]["license"].startswith("GPL-3.0")
 
 

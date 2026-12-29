@@ -340,6 +340,12 @@ def main() -> int:
         zone="package",
         service=EXAMPLE_SERVICE,
     )
+    _post_example(
+        "scaphandre-prometheus",
+        "scaphandre/scaphandre_snapshot.txt",
+        host=DEMO_HOST_NAME,
+        service=EXAMPLE_SERVICE,
+    )
     _post_example("generic-json", "generic/observations.json")
 
     first_start, last_end, expected_traces = _drive_demo_service()

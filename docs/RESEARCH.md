@@ -1,8 +1,9 @@
 # Research Notes
 
-All sources below were checked on **2026-12-27**. Versions and statuses change; re-check
-links before relying on them. This file records what was learned, what was decided from it,
-and what could not be verified.
+All sources below were checked on **2026-12-27**, except the Scaphandre metric/exporter
+details (v1.0.3 tag source and `docs_src/references/metrics.md`), which were checked on
+**2026-12-29**. Versions and statuses change; re-check links before relying on them. This
+file records what was learned, what was decided from it, and what could not be verified.
 
 ## 1. GSF Software Carbon Intensity (SCI) specification
 
@@ -56,7 +57,7 @@ and what could not be verified.
 | CodeCarbon (`mlco2/codecarbon`) | v3.3.3 | 2026-11-22 | MIT | Tracks a machine/process and emits CSV; combines hardware counters (CPU/GPU where available) with models (notably RAM power). | Estimator, not a direct measurement; one row per tracked run, not per span; CSV has no hostname; live output rows are running totals. | `codecarbon-csv` adapter; evidence class **estimated**. |
 | Kepler (`sustainable-computing-io/kepler`) | v0.14.3 | 2026-12-04 | Apache-2.0 | eBPF-based exporter of container/pod energy estimates derived from hardware meters exposed as Prometheus counters (e.g. `kepler_container_cpu_joules_total`). | Requires Linux with RAPL/powercap or other meter; no RAPL in most VMs; RAPL zones overlap (package contains core/uncore); no separate DRAM metric since 0.10 (DRAM is a zone); counters need deltas. | `kepler-prometheus` adapter; converts cumulative counters to window deltas; **measured** (hardware counter) with limitations stated. |
 | PowerJoular (`joular/powerjoular`) | 2.0.0 | 2026-12-03 | GPL-3.0 | Samples platform power (RAPL etc.) for system or a process and exports CSV. | Platform/OS dependent; coarse (typically 1 s) relative to spans; GPL-3.0. | `powerjoular-csv` adapter; **format import only, no PowerJoular code**; **measured** where counter-based, with limitations. |
-| Scaphandre (`hubblo-org/scaphandre`) | v1.0.3 | 2026-07-17 | Apache-2.0 | Rust agent reading RAPL/powercap and `/proc` CPU-time; Prometheus/JSON exporters; process attribution derived from CPU-time between scrapes. | Linux only; needs powercap access; per-process split is an estimate. | Listed as **planned** (`scaphandre-prometheus`); not implemented. |
+| Scaphandre (`hubblo-org/scaphandre`) | v1.0.3 | 2026-07-17 | Apache-2.0 | Rust agent on Linux reading RAPL/powercap or MSR energy counters and `/proc` CPU time; Prometheus and JSON exporters. Prometheus metrics (metrics.md at v1.0.3, checked 2026-12-29): `scaph_host_energy_microjoules` (counter, µJ, optional `value_source`), `scaph_host_power_microwatts` (gauge, µW, RAPL PSYS if available else PKG+DRAM plus an estimate of other components), `scaph_process_power_consumption_microwatts` (gauge, µW, labels `pid`, `exe`, optional `cmdline`, and with `--containers` container/Kubernetes labels). Process power is host power change × CPU-usage share between scrapes (`src/sensors/mod.rs`). | Linux only; needs powercap/MSR access; per-process split is an estimate, not a sensor reading; host power may include estimated non-CPU components. **The Prometheus exporter (`src/exporters/prometheus.rs`) formats only name/labels/value and writes no sample timestamp**, so raw `/metrics` scrapes lack time information and need Prometheus (or an equivalent) to attach scrape timestamps. | `scaphandre-prometheus` adapter; requires timestamped Prometheus text snapshots (millisecond timestamps), refuses untimestamped scrapes, records host energy/power as **measured** and process power as **estimated** with quality `low`; redacts `cmdline` and credential-like labels. JSON exporter not implemented. |
 | Green Metrics Tool (`green-coding-solutions/green-metrics-tool`) | v5.0 | 2026-12-09 | AGPL-3.0 | Orchestrates Docker containers on a dedicated host, measures machine and optionally container energy per scenario. | Scenario tool, not live observability; AGPL-3.0; dedicated Linux host. | Listed as **planned** (`green-metrics-tool-export`, exports only); no code reused. |
 | Spanergy (research, CCGrid 2026) | arXiv:2607.24902 | 2026-12-27 | see artifact | Pairs power series with traces and allocates equal shares over concurrent, right-open span slices; reports a conservation ratio `r_us` flagged when > 1.01 and uncovered share `1 − r_us`. | Research pipeline; overhead figures; not a maintained integration. | Prior art for `concurrent-equal-share/v1`; listed as **planned** entry `spanergy`. |
 
@@ -76,7 +77,8 @@ replaced by raw GitHub documentation files or release pages.
 ## 5. Open questions / not verified
 
 * Exact stable SCI-to-OTel semantic conventions (work in progress upstream).
-* Scaphandre JSON/Prometheus split by process scope for container mapping.
+* Scaphandre JSON exporter output and timestamp conventions (the implemented adapter reads
+  only Prometheus text snapshots that already carry timestamps; raw `/metrics` has none).
 * Green Metrics Tool export schema details for v5.0 (documentation page structure was not fully captured).
 * Any live grid carbon-intensity API: **not integrated by design**; `I` is an explicit input.
 * Real hardware measurements of any kind: no physical measurement was performed for this

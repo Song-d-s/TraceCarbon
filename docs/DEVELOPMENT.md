@@ -93,7 +93,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (150 tests as of the 2026-12-29 pass)
+tests/                                  pytest suite (158 tests as of the 2026-12-29 pass)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config
@@ -117,7 +117,7 @@ screenshots/                            Working screenshots (docs/screenshots ho
   HIGH/CRITICAL OS or library vulnerabilities (`aquasecurity/trivy-action@v0.36.0`),
   `docker compose config --quiet`, and a **Compose smoke test**: `docker compose up -d
   --build`, wait for the one-shot `demo-measurements` container to exit 0, assert through
-  `GET /api/v1/health` and the list endpoints that 20 spans / 18 observations / 20
+  `GET /api/v1/health` and the list endpoints that 20 spans / 30 observations / 20
   allocations / 1 complete SCI report and 4 `checkout-demo` traces are stored, then
   `docker compose down -v --remove-orphans` (`if: always()`).
 * **dependency-review** on pull requests.
