@@ -78,9 +78,10 @@ First public alpha release.
   OpenTelemetry 1.46.2, FastAPI 0.168.5, uvicorn 0.58.0, pytest 9.2.0, pytest-cov 7.1.0,
   httpx 0.29.0, ruff 0.17.8, mypy 2.5.0).
 * GitHub Actions bumped to Node-24 majors: `actions/checkout@v7`,
-  `actions/setup-python@v7`, `actions/upload-artifact@v7`,
-  `actions/dependency-review-action@v5`, `softprops/action-gh-release@v3`; the Docker web
-  build stage uses `node:26-alpine` (runtime stays `python:3.12-slim`).
+  `actions/setup-python@v7`, `actions/setup-node@v7`, `actions/upload-artifact@v7`,
+  `actions/download-artifact@v8`, `actions/dependency-review-action@v5`,
+  `softprops/action-gh-release@v3`; the Docker web build stage uses `node:26-alpine`
+  (runtime stays `python:3.12-slim`).
 * CI upgrades `pip` and `setuptools` before installing and auditing; the previous runner
   image's bundled setuptools 79.0.1 was flagged by `pip-audit`.
 * Dependabot ignores TypeScript majors (blocked by `typescript-eslint`'s peer range) and
@@ -94,5 +95,7 @@ First public alpha release.
   gzip OTLP (4 traces / 20 spans / 20 allocations), Python suite (150 tests, 95.05 %
   coverage), ruff, mypy, pip-audit, Vitest and the seeded-database UI e2e run.
 * GitHub Actions on <https://github.com/gaurav09x/TraceCarbon>: CI green on `main`
-  (run `52467634059`) and on pull requests #9 and #10 (all 7 jobs including Dependency
-  review), after fixing the two defects exposed by the first run (run `52466927646`).
+  (runs `52467634059` and `52469021495`) and on pull requests #9, #10, #11 and #12 (all
+  7 jobs including Dependency review), after fixing the two defects exposed by the first
+  run (run `52466927646`). The release workflow (run `52469348969`) built the wheel, sdist
+  and web bundle from tag `v0.1.0`, and the release was published as a pre-release.

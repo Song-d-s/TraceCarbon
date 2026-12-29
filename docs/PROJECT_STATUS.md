@@ -1,9 +1,10 @@
 # Project Status
 
 Snapshot date: **2026-12-29**. Version: **0.1.0 (alpha)**. The repository is published at
-<https://github.com/gaurav09x/TraceCarbon> (branch `main`, public). GitHub Actions CI is
-green on `main` and on pull requests; the release workflow was exercised by the `v0.1.0`
-tag (see §3).
+<https://github.com/gaurav09x/TraceCarbon> (branch `main`, public), with a pre-release at
+<https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0>. GitHub Actions CI is green
+on `main` and on pull requests; the release workflow built and published the assets (see
+§3).
 
 This document records what was **actually executed** in the build environment, what was
 only written or statically reviewed, and what remains open. Counts and command outputs
@@ -62,6 +63,14 @@ Workflow runs observed through the GitHub API:
 | CI `52467634059` (commit `e754cc0`) | push to `main` | **Success** — all 6 jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build + Trivy, compose config; dependency review skipped on push) |
 | CI `52468401778` (PR #10) | pull_request | **Success** — 7 jobs incl. Dependency review |
 | CI `52468460508` (PR #9) | pull_request | **Success** — 7 jobs incl. Dependency review |
+| CI `52469021495` (commit `26c59dc`) | push to `main` | **Success** — all 6 jobs green |
+| CI on PRs #11, #12 | pull_request | **Success** — 7 jobs each incl. Dependency review (both merged) |
+| Release `52469348969` | tag `v0.1.0` | **Success** — built `tracecarbon-0.1.0-py3-none-any.whl`, `tracecarbon-0.1.0.tar.gz`, `tracecarbon-web-v0.1.0.tar.gz` and created the GitHub release |
+
+Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
+published as a **pre-release** (alpha) from the workflow's draft, with the three assets
+attached. The final `main` commits after the tag (`4690094`, `e904900`) are the two
+remaining Dependabot action bumps (PRs #11, #12); their CI runs were green.
 
 The first run's failures and fixes:
 
@@ -81,9 +90,14 @@ were consolidated into PR #10 (merged), and the python-deps PR #9 was updated on
 and merged after its full CI run passed. PRs #1–#8 were closed as superseded or blocked
 (TypeScript 7.1.2 is rejected by `typescript-eslint 8.77.0`; `python:3.15-slim` ships
 setuptools 70.3.0 that Trivy flags as HIGH), and `dependabot.yml` now skips TypeScript
-majors and Python base-image majors. Pull-request runs on those Dependabot branches
-before the rebase also failed on "Dependency review is not supported on this repository";
-the dependency graph was enabled during setup and Dependency review then passed.
+majors and Python base-image majors. Its next run opened PRs #11 (`actions/setup-node`
+v4 → v7) and #12 (`actions/download-artifact` v4 → v8), both green and merged, and their
+stale branches plus the closed-PR Dependabot branches were deleted. Pull-request runs on
+the original Dependabot branches before the rebase also failed on "Dependency review is
+not supported on this repository"; the dependency graph was enabled during setup and
+Dependency review then passed. Repository settings enabled during setup: vulnerability
+alerts, Dependabot security updates, secret scanning with push protection, and
+`dependency_graph` for Dependency review.
 
 ### Web UI
 
@@ -252,7 +266,7 @@ or the network.
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | Met | CI run `52467634059` on `main` green; PR runs `52468401778` and `52468460508` green; the release workflow ran on tag `v0.1.0` |
+| CI passes on a clean checkout | Met | CI runs `52467634059` and `52469021495` on `main` green; PR runs `52468401778`, `52468460508`, #11 and #12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
 
