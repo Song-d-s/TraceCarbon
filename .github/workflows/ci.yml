@@ -80,6 +80,65 @@ jobs:
           severity: CRITICAL,HIGH
       - name: Validate compose file
         run: docker compose config --quiet
+      - name: Compose smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Bring the evaluation stack up with the freshly built image. Compose rebuilds the
+          # tracecarbon and demo-service services (layer cache keeps this cheap) and then the
+          # one-shot feeder imports the synthetic snapshots, drives the instrumented service
+          # through the real Collector and runs allocation + an SCI calculation.
+          docker compose up -d --build
+          cid="$(docker compose ps -q demo-measurements)"
+          if [ -z "$cid" ]; then
+            echo "demo-measurements container was not created" >&2
+            exit 1
+          fi
+          code="$(docker wait "$cid")"
+          docker compose logs --no-color --tail 80 demo-measurements
+          if [ "$code" != "0" ]; then
+            echo "demo-measurements exited with $code; dumping stack logs" >&2
+            docker compose logs --no-color --tail 200 tracecarbon otel-collector demo-service
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          import urllib.request
+
+          BASE = "http://127.0.0.1:8420"
+
+
+          def get(path):
+              with urllib.request.urlopen(BASE + path, timeout=15) as response:
+                  return json.load(response)
+
+
+          health = get("/api/v1/health")
+          storage = health["storage"]
+          print("health:", health["status"], storage)
+          assert health["status"] == "ok", health
+          assert storage["spans"] >= 20, storage
+          assert storage["observations"] >= 18, storage
+          assert storage["allocations"] >= 20, storage
+          assert storage["sci_reports"] >= 1, storage
+
+          traces = get("/api/v1/traces?service=checkout-demo&limit=1")
+          assert traces["total"] >= 4, traces["total"]
+
+          reports = get("/api/v1/sci/reports?limit=5")
+          assert reports["total"] >= 1, reports
+          complete = [r for r in reports["reports"] if r["status"] == "complete" and r["result"]]
+          assert complete, "expected one complete synthetic SCI report"
+          result = complete[0]["result"]
+          print(
+              "smoke ok: traces={} sci={} {}".format(
+                  traces["total"], result["sci_value"], result["unit"]
+              )
+          )
+          PY
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans
 
   dependency-review:
     name: Dependency review

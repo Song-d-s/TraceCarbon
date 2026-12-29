@@ -11,6 +11,8 @@ Everything this script posts is **synthetic**. It is not a meter and reads no ha
 5. Imports a current-window synthetic observation (and a later uncovered window) for the
    demo service's container, so the live spans have overlapping energy evidence.
 6. Runs the allocation policy through ``POST /api/v1/allocations/run``.
+7. Stores an SCI report through ``POST /api/v1/sci/calculate`` from clearly labelled
+   synthetic inputs (so the SCI screen is populated on a bare Compose database too).
 
 Only the Python standard library is used. Environment:
     TRACECARBON_URL    default http://127.0.0.1:8420
@@ -233,6 +235,66 @@ def _live_observation_payload(first_start: datetime, last_end: datetime) -> dict
     }
 
 
+def _post_sci_report(first_start: datetime, last_end: datetime, checkouts: int) -> None:
+    """Store one complete SCI report built only from synthetic, clearly labelled inputs."""
+    request_payload = {
+        "boundary": (
+            "SYNTHETIC COMPOSE DEMO - checkout path for the four synthetic requests driven "
+            "by the feeder; no real energy, grid or LCA data"
+        ),
+        "functional_unit": "synthetic checkout request",
+        "r_value": checkouts,
+        "period_start": _iso(first_start),
+        "period_end": _iso(last_end),
+        "energy": {
+            "value": 0.5,
+            "unit": "kWh",
+            "source": "compose-demo-fixture (synthetic, not a measurement)",
+            "evidence_class": "synthetic",
+            "note": "Illustrative constant energy for the driven window; no meter was read.",
+        },
+        "carbon_intensity": {
+            "value": 200,
+            "unit": "gCO2e/kWh",
+            "source": "compose-demo-fixture (synthetic, not a grid intensity)",
+            "evidence_class": "synthetic",
+            "note": "Illustrative constant intensity; not a location- or time-specific grid value.",
+        },
+        "embodied": {
+            "value": 150,
+            "unit": "gCO2e",
+            "source": "compose-demo-fixture (synthetic, not an LCA estimate)",
+            "evidence_class": "synthetic",
+            "note": "Illustrative embodied emissions; not derived from hardware inventory.",
+        },
+        "assumptions": [
+            "Every numeric input in this report is a synthetic fixture, not a measurement.",
+            "PUE is not applied; the boundary excludes supporting infrastructure.",
+        ],
+        "notes": (
+            "Synthetic Compose demo: O = 0.5 x 200 = 100 g; C = 100 + 150 = 250 g; "
+            "SCI = 250 / R. Replace every input with your own labelled evidence."
+        ),
+    }
+    _, report = _http_json(
+        "POST",
+        f"{TRACECARBON_URL}/api/v1/sci/calculate",
+        data=json.dumps(request_payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        timeout=30,
+    )
+    result = report.get("result") or {}
+    _log(
+        "stored synthetic SCI report {report_id}: status={status} sci={value} {unit} (R={r})".format(
+            report_id=report.get("report_id"),
+            status=report.get("status"),
+            value=result.get("sci_value"),
+            unit=result.get("unit"),
+            r=checkouts,
+        )
+    )
+
+
 def main() -> int:
     _log("SYNTHETIC DEMO - every observation posted here is a generated fixture, not a measurement.")
     _wait_for("TraceCarbon", f"{TRACECARBON_URL}/api/v1/health", timeout=120)
@@ -296,6 +358,7 @@ def main() -> int:
             ratio=run["conservation_ratio"],
         )
     )
+    _post_sci_report(first_start, last_end, expected_traces)
     _log(f"open the ledger: {TRACECARBON_URL}/#/overview")
     return 0
 
