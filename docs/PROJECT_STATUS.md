@@ -18,7 +18,7 @@ below are copied from real runs, not projections.
 | OS / shell | Windows, PowerShell |
 | Python | 3.11.9 in `E:\TraceCarbon\.venv` |
 | Node / npm | v26.13.0 / 12.2.2 |
-| Browser for UI checks | Microsoft Edge (installed at the default Windows path) |
+| Browser for UI checks | Microsoft Edge (installed at the default Windows path); Playwright-bundled Chromium (Chrome Headless Shell 161.0.8219.4) and Firefox 162.0.1 downloaded to the local Playwright cache for this pass; CI `ubuntu-latest` installs the same Playwright Chromium and Firefox builds |
 | Docker CLI / Compose | 29.9.3 / v5.7.0 — daemon started via Docker Desktop for the 2026-12-29 verification pass (`docker info` returned server 29.9.3) |
 | Trivy (local image scan) | 0.77.0 (official Windows release downloaded to a temp directory; not added to the project) |
 | Network | Available (PiPy/npm installs and research fetches worked) |
@@ -32,9 +32,9 @@ below are copied from real runs, not projections.
 | 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policy, incomplete-SCI refusal, 14 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, `concurrent-equal-share/v1` allocation with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
 | 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v1, five working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
-| 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed; 22 screenshots in `docs/screenshots/` |
+| 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed on Edge, Playwright Chromium and Playwright Firefox (the last two both locally and in CI against the Compose stack); 22 screenshots in `docs/screenshots/`, 44 per Chromium+Firefox run |
 | 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows. The Kepler fetcher is the only outbound HTTP client in the package: no redirects, no URL credentials, bounded timeout and response size (see §7) |
-| 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52482514976`; earlier `52474826502`, `52467634059`, `52469021495`, `52470483565`, `52471234247`, `52471755723`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner (§3). The first CI run exposed two failures that were fixed (see §3) |
+| 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, browser e2e on Chromium and Firefox against the Compose stack, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52498285690`; earlier `52482514976`, `52474826502`, `52467634059`, `52469021495`, `52470483565`, `52471234247`, `52471755723`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner and the browser e2e check against it (§3). The first CI run exposed two failures that were fixed (see §3) |
 
 ## 3. Commands actually run (final pass)
 
@@ -73,6 +73,8 @@ Workflow runs observed through the GitHub API:
 | CI `52471755723` (commit `a702f17`) | push to `main` | **Success** — all six jobs green |
 | CI `52474826502` (commit `83ebc89`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test); first run including the Scaphandre adapter and fixture |
 | CI `52482514976` (commit `21852a4`) | push to `main` | **Success** — all six jobs green (Web UI, Docker build with Trivy + Compose smoke test, Python 3.11/3.12 × Ubuntu/Windows; Dependency review skipped on push); first run including the Kepler HTTP snapshot fetcher and its 62 tests |
+| CI `52493864739` (commit `af93eee`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording the Kepler fetcher run |
+| CI `52498285690` (commit `a8fd08e`) | push to `main` | **Success** — all six jobs green; first run with **browser e2e in CI (Chromium + Firefox) against the live Compose stack**. Docker job: smoke `health=ok spans=20 observations=30 allocations=20 sci_reports=1`, `smoke ok: traces=4 sci=62.5 gCO2e`, e2e *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* for both browsers, `e2e-screenshots` artifact uploaded (18,139,483 bytes, artifact ID `18135930137`) |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -117,7 +119,7 @@ Commands run in `apps/web` after the last source edit:
 | `npm test -- --run` | **14 passed** (Vitest, jsdom) |
 | `npm run build` | `tsc --noEmit && vite build` succeeded |
 | `npm audit --audit-level=high` | `found 0 vulnerabilities` |
-| `npm run test:e2e` | Passed against a seeded server on `127.0.0.1:8420` using Microsoft Edge (Playwright + axe): *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* Passed again against a fresh, **unseeded** database populated only by the Compose feeder (temp server on `127.0.0.1:8421`), 22 screenshots in a temp directory (§3, Compose section) |
+| `npm run test:e2e` | Passed against a seeded server on `127.0.0.1:8420` using Microsoft Edge (Playwright + axe): *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* Passed again against a fresh, **unseeded** database populated only by the Compose feeder (temp server on `127.0.0.1:8421`), 22 screenshots in a temp directory (§3, Compose section). Passed on 2026-12-29 with `TRACECARBON_BROWSERS=chromium,firefox` against a seeded server on port 8422 (bundled Chromium 161.0.8219.4 and Firefox 162.0.1; 44 screenshots, same verdict), and the default local-Edge mode was re-run on port 8422 (exit 0, 22 screenshots). In CI, the same Chromium+Firefox run passed against the live Compose stack (§3) |
 
 The e2e run regenerated all 22 screenshots in `docs/screenshots/` (11 desktop + 11
 mobile, including the selected span, measurement detail with coverage gaps and correlated
@@ -134,10 +136,18 @@ controls, or serious/critical axe violations. Vitest covers the measurement deta
 coverage-gap notice, coverage ratio and correlated-trace link, as well as the API client
 and formatting helpers.
 
-The e2e script expects a seeded database with demo history. An attempted run against the
-bare Compose database cleared the non-SCI routes but stopped at the SCI page's
-`.history-item` selector, because the Compose feeder creates no SCI reports; the passing
-e2e result above is against the seeded database, not the bare Compose stack.
+The e2e script expects a database with demo history. An early attempt against the bare
+Compose database failed at the SCI page's `.history-item` selector because the feeder then
+created no SCI reports; the feeder now posts a synthetic SCI report, and CI runs the browser
+check against the live Compose stack (§3). Locally the seeded database on port 8422 was
+used for the Chromium/Firefox pass so the running demo server on 8420 was left untouched.
+
+With `TRACECARBON_BROWSERS` set, screenshots are prefixed by browser name
+(`chromium-desktop-overview.png`, `firefox-mobile-sci.png`, …) so engines do not overwrite
+each other. Firefox reports requests cancelled by fast navigation as
+`NS_BINDING_ABORTED`; the e2e script now ignores that alongside Chromium's
+`net::ERR_ABORTED` (the first Firefox run failed on exactly these two console entries, one
+at desktop and one at mobile width, and passed once they were filtered).
 
 ### End-to-end local run of the demo service and feeder
 
@@ -295,6 +305,45 @@ matrix response shape, and Kepler `docs/user/metrics.md` (checked 2026-12-29) fo
 counter's labels and overlapping `zone` values. The fetcher and its routes were **not**
 exercised in the Compose stack or in CI beyond the unit/integration suite.
 
+### Browser e2e pass: Chromium and Firefox, local and in CI (2026-12-29)
+
+`apps/web/e2e/ui-check.mjs` no longer assumes a local Edge/Chrome install. It now:
+
+* accepts `TRACECARBON_BROWSERS` (comma-separated `chromium`, `firefox`, `edge`, `chrome`),
+  launches Playwright's bundled Chromium or Firefox, or a local executable for
+  `edge`/`chrome`; when unset it keeps the old behaviour (local Edge/Chrome if found,
+  otherwise Playwright's bundled Chromium);
+* prefixes screenshots and failure labels with the browser name when `TRACECARBON_BROWSERS`
+  is set, so engines never overwrite each other's output (the default local run still
+  writes the unprefixed 22 screenshots in `docs/screenshots/`);
+* ignores Firefox's `NS_BINDING_ABORTED` for requests cancelled by fast navigation,
+  alongside Chromium's `net::ERR_ABORTED` (the first Firefox run failed with exactly two
+  such console entries; no functional check failed).
+
+Local verification (Windows, temp database `e2e.db` seeded with the synthetic demo, fresh
+server on port 8422 so the running demo on 8420 was not touched):
+
+* `TRACECARBON_BROWSERS=chromium,firefox npm run test:e2e` — exit 0 with Playwright
+  Chromium (Chrome Headless Shell 161.0.8219.4) and Firefox 162.0.1; 44 screenshots in a
+  temp directory; *"routes rendered, interactions worked, no console errors, no
+  serious/critical axe violations."*
+* default mode with no `TRACECARBON_BROWSERS` — exit 0 on Microsoft Edge, 22 unprefixed
+  screenshots, confirming the backwards-compatible local path.
+* web lint, typecheck and Vitest (14 passed) re-run clean after the script change.
+
+CI verification (run `52498285690`, commit `a8fd08e`, `ubuntu-latest` `Docker build` job):
+Node 22 set up with npm cache; after the Compose smoke assertions and while the stack was
+still running on `127.0.0.1:8420`, the job ran `npm ci`, `npx playwright install --with-deps
+chromium firefox` (Chrome for Testing 161.0.8219.4, Chrome Headless Shell 161.0.8219.4,
+Firefox 162.0.1), and `npm run test:e2e` with
+`TRACECARBON_BROWSERS=chromium,firefox` and
+`TRACECARBON_SCREENSHOT_DIR=${{ github.workspace }}/e2e-artifacts/screenshots`. The log
+shows both browsers launched (`Browsers: chromium (Playwright bundled), firefox (Playwright
+bundled)`), the same passing verdict, and the 44 screenshots uploaded as the
+`e2e-screenshots` artifact (18,139,483 bytes, artifact ID `18135930137`) before the
+`if: always()` teardown. All six jobs in the run were green; Dependency review was skipped
+on push as expected.
+
 ### Compose smoke test on GitHub Actions (2026-12-29)
 
 The `docker` job in `.github/workflows/ci.yml` now runs, after the image build, Trivy scan
@@ -308,7 +357,11 @@ and `docker compose config --quiet`:
    `spans >= 20`, `observations >= 30` (raised from 18 when the feeder began importing the
    12-observation Scaphandre snapshot), `allocations >= 20`, `sci_reports >= 1`, at least
    4 `checkout-demo` traces, and at least one complete SCI report;
-4. `docker compose down -v --remove-orphans` in an `if: always()` step.
+4. Node 22 + `npm ci` + `npx playwright install --with-deps chromium firefox` +
+   `npm run test:e2e` with `TRACECARBON_BROWSERS=chromium,firefox` against
+   `http://127.0.0.1:8420`, with the screenshots uploaded as the `e2e-screenshots` artifact
+   (`if: always()`, `if-no-files-found: ignore`);
+5. `docker compose down -v --remove-orphans` in an `if: always()` step.
 
 Result on run `52471234247` (commit `b8d7887`, `ubuntu-latest` runner; step log):
 
@@ -368,11 +421,12 @@ or the network.
   in-process stub HTTP server that reproduces the documented `/api/v1/query_range` matrix
   response. No real Prometheus query, Kepler exporter or live endpoint was queried, and the
   fetch route is not exercised in the Compose stack.
-* **Browser e2e in CI or inside the Docker stack.** The browser check ran locally on
-  Microsoft Edge: against the seeded demo and against a fresh database populated by the
-  Compose feeder on local processes. CI runs the Compose stack and asserts its API state,
-  but does not install Playwright/Edge on the runner.
-* **Non-Edge browsers.** Browser checks ran on Microsoft Edge only.
+* **WebKit/Safari.** Browser checks now run on Microsoft Edge, Playwright Chromium and
+  Playwright Firefox (locally and in CI against the Compose stack), but Safari/WebKit is not
+  exercised.
+* **Seeded-demo browser e2e in CI.** The CI browser run targets the Compose stack populated
+  by the feeder (including its synthetic SCI report), not the `demo seed` database; the
+  seeded-demo run is verified locally on Edge, Chromium and Firefox.
 * **Non-Linux Docker hosts / other architectures.** Compose runs on the GitHub
   `ubuntu-latest` runner (amd64) and on Windows Docker Desktop; arm64 was not exercised.
 * **Real hardware or real measurement tools.** No CodeCarbon run, Kepler exporter,
@@ -395,7 +449,7 @@ or the network.
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 220 Python (95.39 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database; CI green on 4 Python jobs and the Compose smoke test on GitHub |
+| Unit, integration, UI tests pass | Met | 220 Python (95.39 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (run `52498285690`) |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
@@ -404,9 +458,10 @@ or the network.
 
 ## 7. Known limitations and open risks
 
-1. **Browser e2e is not part of CI.** The Compose smoke test asserts API state on the
-   runner; the Playwright + axe UI check runs locally on Edge (seeded database and a fresh
-   feeder-populated database). Adding a Playwright browser install to CI would close this.
+1. **Browser e2e excludes WebKit/Safari.** CI runs the Playwright + axe check against the
+   Compose stack in Chromium and Firefox and uploads screenshots; local runs cover Edge,
+   Chromium and Firefox. Safari/WebKit is not tested, and the CI browser run depends on
+   downloading Playwright browsers from Playwright's CDN on each run (not cached in CI).
 2. **Demo-service version pin.** The `telemetry` argument is a FastAPI 0.168+ feature. The
    requirements file pins the lower bound; the local run used FastAPI 0.168.5, and the
    Compose build resolved the same minimum-range requirement successfully on the pass
@@ -468,10 +523,12 @@ or the network.
   feeder; race-free feeder that waits for all spans; browser e2e verified on a fresh
   feeder-populated database; `scaphandre-prometheus` adapter for timestamped Prometheus
   text snapshots with a synthetic fixture and feeder integration; Kepler HTTP snapshot
-  fetcher (CLI + API) reusing the Kepler parser with provenance in `raw_reference.extra`.
-* **Now (v0.1.x):** broaden browser checks to Firefox/Chromium via Playwright's own
-  browsers; run the browser e2e in CI against the Compose stack. (Optional later:
-  Scaphandre live Prometheus query and JSON exporter import.)
+  fetcher (CLI + API) reusing the Kepler parser with provenance in `raw_reference.extra`;
+  browser e2e broadened to Playwright Chromium and Firefox and run in CI against the live
+  Compose stack (screenshots uploaded as an artifact).
+* **Now (v0.1.x):** harden and document the v0.1 line from real usage; optional fetch UI on
+  the Integrations page; optional Scaphandre live Prometheus query and JSON exporter import;
+  optional WebKit/Safari browser coverage.
 * **Next (v0.2):** pluggable allocation policies (e.g. CPU-time weighted share) behind the
   same conservation checks; multi-window allocation summaries per service; optional
   token/auth for the API; CSV export of observations and allocations; operator retention
@@ -482,12 +539,23 @@ or the network.
 
 ## 9. Next concrete task
 
-Run the **browser e2e check in CI against the Compose stack** and broaden it to
-Firefox/Chromium: add a CI job step (after the Compose smoke assertions, or in the web job)
-that installs Playwright's Chromium and Firefox browsers, points the e2e script at the
-seeded server / the fresh Compose-feeder database, runs the existing route and interaction
-checks (including the SCI history now populated by the feeder), and removes the
-Edge-only limitation. Update the README, CHANGELOG and this document with the run ID and
-browser results. If a GitHub-only step fails, fix it and record the run. Follow-ups after
-that: optional Scaphandre live querying/JSON export, optional fetch UI on the Integrations
-page (the API/CLI fetcher is not wired into the browser UI yet), and the v0.2 items in §8.
+The browser e2e and Kepler-fetcher items from the earlier brief are complete. **Start the
+v0.2 line** with pluggable allocation policies behind the existing conservation checks:
+
+1. Design a policy registry keyed by versioned policy name (keeping
+   `concurrent-equal-share/v1` as the default and unchanged for existing runs), with a
+   candidate `cpu-time-weighted/v1` that weights each correlated span by span duration (or
+   a documented admissible CPU-time proxy) within the same observation's correlated span
+   set and still enforces `sum(allocated) <= energy_available_joules` with conservation and
+   deterministic hashing.
+2. Add policy metadata to allocation records (`policy` is already stored; add documented
+   parameters), API/CLI selection on `POST /api/v1/allocations/run` and
+   `tracecarbon allocate`, tests for conservation, determinism, round-tripping existing
+   runs, and a short methodology section in [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md).
+3. Record the chosen weight semantics honestly as a model, not a measurement.
+
+Follow-ups after that: optional fetch UI on the Integrations page (the Kepler API/CLI
+fetcher is not wired into the browser UI yet), optional Scaphandre live Prometheus
+querying/JSON export, pagination/retention tooling and the remaining v0.2 items in §8.
+Documentation-only updates are not a task; each change ships with tests, an updated
+CHANGELOG entry and a green CI run recorded here.

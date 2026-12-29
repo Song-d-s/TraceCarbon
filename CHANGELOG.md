@@ -73,6 +73,19 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Browser e2e (`npm run test:e2e`), local 2026-12-29: passed with
+  `TRACECARBON_BROWSERS=chromium,firefox` against a seeded server on port 8422 using
+  Playwright Chromium 161.0.8219.4 and Firefox 162.0.1 (44 screenshots), and in the default
+  local-Edge mode (exit 0, 22 unprefixed screenshots). Lint, typecheck and Vitest (14) also
+  passed.
+* GitHub Actions run `52498285690` (commit `a8fd08e`): all six jobs green. First run with
+  browser e2e against the live Compose stack on `ubuntu-latest` in Playwright Chromium and
+  Firefox: smoke `health=ok spans=20 observations=30 allocations=20 sci_reports=1`,
+  `smoke ok: traces=4 sci=62.5 gCO2e`, e2e *"routes rendered, interactions worked, no
+  console errors, no serious/critical axe violations."* for both browsers, and the 44
+  screenshots uploaded as the `e2e-screenshots` artifact (18,139,483 bytes).
+* GitHub Actions run `52493864739` (commit `af93eee`): all six jobs green, documentation-only
+  follow-up recording the Kepler fetcher run.
 * Local: **220 Python tests passed**, 95.39 % coverage (62 new fetcher tests, using an
   in-process HTTP stub only — no real Prometheus or internet call); ruff check/format clean
   (`40 files already formatted`) and `mypy` clean (`23 source files`); wheel
