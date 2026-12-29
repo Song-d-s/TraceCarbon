@@ -6,6 +6,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-29
+
+First public alpha release.
+
 ### Added
 
 * Research and standards groundwork: GSF SCI Specification v1.1.0, ISO/IEC 21031:2024
@@ -67,11 +71,28 @@ All notable changes to TraceCarbon are documented here. The format follows
   `storefront` fixture on `ctr-storefront-01`.
 * `deploy/otel/collector.yaml` uses the `otlp_http` exporter with exporter-level batching
   (`sending_queue.batch`) instead of the deprecated `otlphttp` alias and `batch` processor.
+* `Database.allocation_runs` orders by `created_at DESC, rowid DESC`, so two runs that share
+  a clock tick are still listed newest-inserted first (a regression test forces equal
+  timestamps). This was found by the first GitHub Actions run on a Windows runner.
+* Dependency floors raised to the current releases (pydantic 2.14.4, protobuf 7.37.1,
+  OpenTelemetry 1.46.2, FastAPI 0.168.5, uvicorn 0.58.0, pytest 9.2.0, pytest-cov 7.1.0,
+  httpx 0.29.0, ruff 0.17.8, mypy 2.5.0).
+* GitHub Actions bumped to Node-24 majors: `actions/checkout@v7`,
+  `actions/setup-python@v7`, `actions/upload-artifact@v7`,
+  `actions/dependency-review-action@v5`, `softprops/action-gh-release@v3`; the Docker web
+  build stage uses `node:26-alpine` (runtime stays `python:3.12-slim`).
+* CI upgrades `pip` and `setuptools` before installing and auditing; the previous runner
+  image's bundled setuptools 79.0.1 was flagged by `pip-audit`.
+* Dependabot ignores TypeScript majors (blocked by `typescript-eslint`'s peer range) and
+  Python base-image majors (reviewed manually; `python:3.15-slim` shipped a vulnerable
+  setuptools).
 
 ### Verified
 
 * Docker image build (`docker build -t tracecarbon:ci .`), Trivy image scan (0 fixable
   CRITICAL/HIGH findings), full `docker compose up` with the real collector forwarding
-  gzip OTLP (4 traces / 20 spans / 20 allocations), Python suite (149 tests, 95.05 %
-  coverage), ruff, mypy, pip-audit, Vitest and the seeded-database UI e2e run. GitHub
-  Actions themselves have not yet run because the repository has no remote.
+  gzip OTLP (4 traces / 20 spans / 20 allocations), Python suite (150 tests, 95.05 %
+  coverage), ruff, mypy, pip-audit, Vitest and the seeded-database UI e2e run.
+* GitHub Actions on <https://github.com/gaurav09x/TraceCarbon>: CI green on `main`
+  (run `52467634059`) and on pull requests #9 and #10 (all 7 jobs including Dependency
+  review), after fixing the two defects exposed by the first run (run `52466927646`).

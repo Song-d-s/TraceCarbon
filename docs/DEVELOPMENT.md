@@ -93,7 +93,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (149 tests as of the 2026-12-29 pass)
+tests/                                  pytest suite (150 tests as of the 2026-12-29 pass)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config
@@ -108,7 +108,8 @@ screenshots/                            Working screenshots (docs/screenshots ho
 
 `.github/workflows/ci.yml` runs on pushes to `main` and pull requests:
 
-* **python** matrix (Ubuntu/Windows × Python 3.11/3.12): install extras, `ruff check`,
+* **python** matrix (Ubuntu/Windows × Python 3.11/3.12): upgrade `pip` and `setuptools`
+  (the runner image's bundled setuptools is audited too), install extras, `ruff check`,
   `ruff format --check`, `mypy`, `pytest` with coverage threshold 75 %,
   `pip-audit --skip-editable`.
 * **web**: `npm ci`, lint, Vitest, build, `npm audit --audit-level=high`, upload dist.

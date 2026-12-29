@@ -16,6 +16,10 @@ updates:
     groups:
       web-deps:
         patterns: ["*"]
+    ignore:
+      # TypeScript majors need a compatible typescript-eslint first; review deliberately.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
@@ -24,3 +28,8 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    ignore:
+      # Python base-image majors are upgraded deliberately and verified by running the
+      # image; the current 3.15-slim tag shipped an outdated setuptools flagged by Trivy.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major"]

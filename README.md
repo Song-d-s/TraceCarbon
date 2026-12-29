@@ -1,11 +1,14 @@
 # TraceCarbon
 
+[![CI](https://github.com/gaurav09x/TraceCarbon/actions/workflows/ci.yml/badge.svg)](https://github.com/gaurav09x/TraceCarbon/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 **Connect OpenTelemetry traces with transparent energy measurements, attribute them with an explicit policy, and calculate SCI from inputs you can defend.**
 
 > **Status: v0.1.0 alpha.** TraceCarbon is an evidence ledger, not a certified product. It does
 > not claim certification or compliance with ISO/IEC 21031:2024. See
 > [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for exactly what was verified, what was
-> not (including Docker), and what is deliberately out of scope.
+> not, and what is deliberately out of scope.
 
 ![TraceCarbon overview — evidence ledger with synthetic demo data](docs/screenshots/desktop-overview.png)
 
@@ -223,7 +226,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 149 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 150 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -268,10 +271,9 @@ and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** push to GitHub and run the CI workflow (including the Trivy image scan)
-  there; add a Scaphandre Prometheus adapter and a Kepler HTTP snapshot fetcher; broaden
-  browser checks; emit an SCI report from the Compose feeder so the full UI can be
-  exercised on the bare Compose database.
+* **Now (v0.1.x):** add a Compose smoke test to CI; add a Scaphandre Prometheus adapter and
+  a Kepler HTTP snapshot fetcher; broaden browser checks; emit an SCI report from the
+  Compose feeder so the full UI can be exercised on the bare Compose database.
 * **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
   same conservation checks; per-service multi-window allocation summaries; optional
   token/auth for the API; CSV export of observations and allocations; operator retention
