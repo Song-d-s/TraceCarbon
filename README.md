@@ -198,7 +198,8 @@ does not verify them and does not certify compliance.
 `docker-compose.yml` defines TraceCarbon (API + UI on 8420), an OpenTelemetry Collector
 (4317/4318), the synthetic instrumented `demo-service` (8099) and a one-shot
 `demo-measurements` feeder that imports the examples, drives the demo service, adds a
-current-window synthetic observation and runs allocation.
+current-window synthetic observation, runs allocation and stores one synthetic SCI report
+so every screen has data on a fresh database.
 
 ```powershell
 docker compose up --build
@@ -207,10 +208,12 @@ docker compose up --build
 The stack was executed on 2026-12-29 with Docker Desktop: `docker build -t tracecarbon:ci .`
 succeeded, a Trivy scan of the image reported zero fixable CRITICAL/HIGH vulnerabilities,
 and `demo-measurements` exited 0 after 4 traces traversed the OpenTelemetry Collector into
-TraceCarbon and one allocation run completed. The Collector exports gzip-compressed OTLP/HTTP,
-which TraceCarbon accepts (`Content-Encoding: gzip`); decoded body size is capped by
-`TRACECARBON_MAX_OTLP_BYTES`. Results, caveats and remaining gaps are in
-[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+TraceCarbon and one allocation run completed. The same stack now also runs in CI on
+GitHub's Ubuntu runner as a smoke test (feeder exit 0, health counts, live traces and the
+complete synthetic SCI report asserted, then teardown). The Collector exports
+gzip-compressed OTLP/HTTP, which TraceCarbon accepts (`Content-Encoding: gzip`); decoded
+body size is capped by `TRACECARBON_MAX_OTLP_BYTES`. Results, caveats and remaining gaps
+are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ## API
 
@@ -241,7 +244,8 @@ network. The browser check visits all seven routes at desktop and mobile sizes, 
 filtering, span selection, allocation, measurement detail and the incomplete/complete SCI
 flow, and fails on console errors or serious/critical axe violations. CI also runs
 `ruff format --check`, `pip-audit`, `npm audit`, `docker build` with a Trivy image scan,
-and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+the full Compose stack as a smoke test, and dependency review. See
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Documentation
 
@@ -271,9 +275,8 @@ and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** add a Compose smoke test to CI; add a Scaphandre Prometheus adapter and
-  a Kepler HTTP snapshot fetcher; broaden browser checks; emit an SCI report from the
-  Compose feeder so the full UI can be exercised on the bare Compose database.
+* **Now (v0.1.x):** add a Scaphandre Prometheus adapter and a Kepler HTTP snapshot fetcher;
+  broaden browser checks; run the browser e2e check in CI against the Compose stack.
 * **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
   same conservation checks; per-service multi-window allocation summaries; optional
   token/auth for the API; CSV export of observations and allocations; operator retention

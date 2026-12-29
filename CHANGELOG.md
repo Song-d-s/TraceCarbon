@@ -6,6 +6,36 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* CI `docker` job now runs a **Compose smoke test** on the GitHub runner: `docker compose
+  up -d --build`, wait for the one-shot `demo-measurements` container, assert through the
+  API that 20 spans / 18 observations / 20 allocations / 1 complete SCI report and 4
+  `checkout-demo` traces are stored, then `docker compose down -v --remove-orphans`.
+* The Compose feeder now stores one **synthetic SCI report** (`POST /api/v1/sci/calculate`,
+  R = 4 driven checkout requests, energy 0.5 kWh, intensity 200 gCO2e/kWh, embodied
+  150 gCO2e → `62.5 gCO2e per synthetic checkout request`), with every input labelled
+  synthetic, so the SCI screen and the browser e2e script work on a fresh database.
+
+### Changed
+
+* The feeder's `_wait_for_traces` now waits until every driven trace reports all five
+  spans before running allocation. The demo service exports spans in a batch, so a trace
+  could previously appear with only its root span and the allocation missed later
+  children (17 instead of 20 spans in one local run).
+
+### Verified
+
+* GitHub Actions run `52471234247` (commit `b8d7887`): all six jobs green, including the
+  Compose smoke test on `ubuntu-latest` (feeder exit 0; allocation run
+  `alr_f362931ddfce4d09` with 6/18 observations, 20 spans, 50.250 J allocated, 11,009.750 J
+  unattributed, conservation 0.0045; SCI report `sci_0d781e1d2eff486c` complete at
+  62.5 gCO2e; health `spans=20 observations=18 allocations=20 sci_reports=1`). First smoke
+  run `52470483565` (commit `4775d77`) also passed.
+* Browser e2e passed against a fresh, unseeded database populated only by the feeder
+  (local processes, 22 screenshots, no console errors, no serious/critical axe
+  violations).
+
 ## [0.1.0] - 2026-12-29
 
 First public alpha release.

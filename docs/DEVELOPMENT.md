@@ -114,8 +114,12 @@ screenshots/                            Working screenshots (docs/screenshots ho
   `pip-audit --skip-editable`.
 * **web**: `npm ci`, lint, Vitest, build, `npm audit --audit-level=high`, upload dist.
 * **docker**: `docker build -t tracecarbon:ci .`, a Trivy image scan failing on fixable
-  HIGH/CRITICAL OS or library vulnerabilities (`aquasecurity/trivy-action@v0.36.0`), and
-  `docker compose config --quiet`.
+  HIGH/CRITICAL OS or library vulnerabilities (`aquasecurity/trivy-action@v0.36.0`),
+  `docker compose config --quiet`, and a **Compose smoke test**: `docker compose up -d
+  --build`, wait for the one-shot `demo-measurements` container to exit 0, assert through
+  `GET /api/v1/health` and the list endpoints that 20 spans / 18 observations / 20
+  allocations / 1 complete SCI report and 4 `checkout-demo` traces are stored, then
+  `docker compose down -v --remove-orphans` (`if: always()`).
 * **dependency-review** on pull requests.
 
 `.github/workflows/release.yml` runs on `v*.*.*` tags: builds sdist/wheel, builds the web
@@ -151,9 +155,12 @@ uses the `otlp_http` exporter with exporter-level batching (`sending_queue.batch
 replacement for the deprecated `batch` processor in Collector 0.167.0.
 
 After `docker compose up -d`, the feeder exits 0 and the stack is ready; tear it down with
-`docker compose down -v` (removes the SQLite volume). The e2e UI script expects a seeded
-database and will stop at the SCI page on the bare Compose database, which has no SCI
-reports. Details are in [EXAMPLES.md](EXAMPLES.md) and [PROJECT_STATUS.md](PROJECT_STATUS.md).
+`docker compose down -v` (removes the SQLite volume). The feeder also stores one clearly
+labelled synthetic SCI report (R = 4 driven checkout requests, 62.5 gCO2e per synthetic
+checkout request), so the SCI screen and the browser e2e script work on a fresh database;
+the script was run against a feeder-populated database and passed. The same stack runs as
+a CI smoke test on the GitHub `ubuntu-latest` runner. Details are in
+[EXAMPLES.md](EXAMPLES.md) and [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Adding features
 

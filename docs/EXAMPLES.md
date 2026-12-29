@@ -230,12 +230,13 @@ Services (see `docker-compose.yml`):
 | `tracecarbon` | API + built UI, SQLite in a named volume | 8420 |
 | `otel-collector` | Receives OTLP from the demo service and forwards to TraceCarbon | 4317 (gRPC), 4318 (HTTP) |
 | `demo-service` | Instrumented FastAPI app, exports OTLP/HTTP to the Collector | 8099 |
-| `demo-measurements` | One-shot container (`deploy/demo-measurements/send_examples.py`) that imports the example snapshots, drives four synthetic checkouts, posts a current-window synthetic observation and runs the allocation policy | none |
+| `demo-measurements` | One-shot container (`deploy/demo-measurements/send_examples.py`) that imports the example snapshots, drives four synthetic checkouts, posts a current-window synthetic observation, runs the allocation policy and stores one synthetic SCI report | none |
 
 After `demo-measurements` exits with code 0, open <http://127.0.0.1:8420>: the ledger
 should show `checkout-demo` traces from the Collector, observations from all four available
-adapters, synthetic labels and one latest allocation run. Everything it creates is
-synthetic. The stack is for evaluation only.
+adapters, synthetic labels, one latest allocation run and one complete synthetic SCI report
+(`62.5 gCO2e per synthetic checkout request`, R = 4, all three inputs labelled synthetic).
+Everything it creates is synthetic. The stack is for evaluation only.
 
 The one-shot feeder can also be run against local processes (not containers): start
 `tracecarbon serve --db data/feed.db` (optionally after `tracecarbon demo seed --db
@@ -243,10 +244,11 @@ data/feed.db --reset`), start `apps/demo-service/app.py` with
 `DEMO_CONTAINER_ID=ctr-checkout-demo` and `DEMO_HOST_NAME=demo-host`, then run the script
 with `DEMO_SERVICE_URL` and the same container/host values.
 
-The Compose stack was executed for real on Docker Desktop on 2026-12-29: `demo-measurements`
-exited 0, 4 `checkout-demo` traces (20 spans) arrived through the OpenTelemetry Collector
-(gzip OTLP/HTTP), and the allocation run covered 6 of 18 observations / 20 spans. The
-Collector forwards compressed requests, which is why `POST /v1/traces` accepts
-`Content-Encoding: gzip`. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for measured numbers
-and caveats (the bare Compose database has no SCI reports, so the UI e2e script should be
-run against the seeded demo database).
+The Compose stack was executed for real on Docker Desktop and on GitHub's Ubuntu runner
+(CI smoke test) on 2026-12-29: `demo-measurements` exited 0, 4 `checkout-demo` traces
+(20 spans) arrived through the OpenTelemetry Collector (gzip OTLP/HTTP), the allocation
+run covered 6 of 18 observations / 20 spans, and the synthetic SCI report was stored as
+`complete`. The feeder waits until all five spans of each trace are visible before it
+allocates. The Collector forwards compressed requests, which is why `POST /v1/traces`
+accepts `Content-Encoding: gzip`. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for measured
+numbers and caveats.

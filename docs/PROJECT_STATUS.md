@@ -30,10 +30,10 @@ below are copied from real runs, not projections.
 | 1 — Research and product validation | Done (with caveat) | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy / Perf Sentinel; cloud provider carbon interfaces; licence, upstream activity, demand and proceed decision | [RESEARCH.md](RESEARCH.md) (incl. §6 addendum), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). **Caveat:** demand validation is indirect only — no user interviews or usage data; see RESEARCH.md §6.4 |
 | 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policy, incomplete-SCI refusal, 13 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, `concurrent-equal-share/v1` allocation with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
-| 4 — End-to-end integration | Done (local processes and Compose) | SQLite storage with migration v1, four working adapters + synthetic generator + three honestly listed planned adapters, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder, served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes** and as the **Docker Compose** stack with a real Collector forwarding gzip-compressed OTLP. That run exposed and fixed two integration bugs (see §3). The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
+| 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v1, four working adapters + synthetic generator + three honestly listed planned adapters, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed; 22 screenshots in `docs/screenshots/` |
 | 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows |
-| 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (run `52467634059`) and on PRs #10 (actions + Node 26 build stage) and #9 (python-deps group), each including dependency review. The first CI run exposed two failures that were fixed (see §3). The Docker build, local Trivy image scan, Compose stack and Collector forwarding were also executed locally on 2026-12-29 (§3) |
+| 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52471234247`; earlier `52467634059`, `52469021495`, `52470483565`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner (§3). The first CI run exposed two failures that were fixed (see §3) |
 
 ## 3. Commands actually run (final pass)
 
@@ -66,6 +66,9 @@ Workflow runs observed through the GitHub API:
 | CI `52469021495` (commit `26c59dc`) | push to `main` | **Success** — all 6 jobs green |
 | CI on PRs #11, #12 | pull_request | **Success** — 7 jobs each incl. Dependency review (both merged) |
 | Release `52469348969` | tag `v0.1.0` | **Success** — built `tracecarbon-0.1.0-py3-none-any.whl`, `tracecarbon-0.1.0.tar.gz`, `tracecarbon-web-v0.1.0.tar.gz` and created the GitHub release |
+| CI `52469765503` (commit `0bd07b7`) | push to `main` | **Success** — all 6 jobs green |
+| CI `52470483565` (commit `4775d77`) | push to `main` | **Success** — first run with the **Compose smoke test** in the `docker` job; stack green on the GitHub Ubuntu runner |
+| CI `52471234247` (commit `b8d7887`) | push to `main` | **Success** — Compose smoke test with the race-free feeder (waits for all five spans per trace) |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -110,7 +113,7 @@ Commands run in `apps/web` after the last source edit:
 | `npm test -- --run` | **14 passed** (Vitest, jsdom) |
 | `npm run build` | `tsc --noEmit && vite build` succeeded |
 | `npm audit --audit-level=high` | `found 0 vulnerabilities` |
-| `npm run test:e2e` | Passed against a seeded server on `127.0.0.1:8420` using Microsoft Edge (Playwright + axe): *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* |
+| `npm run test:e2e` | Passed against a seeded server on `127.0.0.1:8420` using Microsoft Edge (Playwright + axe): *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* Passed again against a fresh, **unseeded** database populated only by the Compose feeder (temp server on `127.0.0.1:8421`), 22 screenshots in a temp directory (§3, Compose section) |
 
 The e2e run regenerated all 22 screenshots in `docs/screenshots/` (11 desktop + 11
 mobile, including the selected span, measurement detail with coverage gaps and correlated
@@ -207,10 +210,51 @@ same strongest-basis ID remain `ambiguous` by design and are covered by
 The Collector config (`deploy/otel/collector.yaml`) was also updated to the 0.167.0
 generation of components: `otlp_http` exporter with exporter-level batching
 (`sending_queue.batch`) instead of the now-deprecated `otlphttp` alias and `batch`
-processor. The recorded pass ran with this config and trace export succeeded. The e2e **UI** script was also pointed at the Compose
-stack: all routes up to the SCI page rendered, then the script timed out waiting for
-`.history-item` because the Compose feeder creates no SCI reports (the passing e2e
-result above is on the seeded database).
+processor. The recorded pass ran with this config and trace export succeeded.
+
+At that point the e2e UI script stopped on the SCI page of the Compose stack because the
+feeder created no SCI reports. The feeder now posts a complete, clearly labelled
+**synthetic** SCI report (`POST /api/v1/sci/calculate`: R = 4 driven checkout requests,
+energy 0.5 kWh, intensity 200 gCO2e/kWh, embodied 150 gCO2e → `SCI = 62.5 gCO2e per
+synthetic checkout request`), so the SCI history is populated on a bare Compose database.
+The browser e2e script was then run against a fresh database populated by the feeder
+(local processes on ports 8421/8109, outside Docker): exit 0, 22 screenshots, *"routes
+rendered, interactions worked, no console errors, no serious/critical axe violations."*
+That run also showed a timing race in the feeder — the demo service exports spans in a
+batch, so a trace could be visible with only its root span and the allocation missed the
+late children (17 instead of 20 spans in one run). `_wait_for_traces` now waits until every
+driven trace reports all five spans before the allocation runs.
+
+### Compose smoke test on GitHub Actions (2026-12-29)
+
+The `docker` job in `.github/workflows/ci.yml` now runs, after the image build, Trivy scan
+and `docker compose config --quiet`:
+
+1. `docker compose up -d --build` (the tracecarbon image rebuild hits the layer cache; the
+   demo-service image is built);
+2. `docker wait` on the `demo-measurements` container, with logs dumped if it exits
+   non-zero;
+3. a Python assertion script against `http://127.0.0.1:8420`: health status `ok`,
+   `spans >= 20`, `observations >= 18`, `allocations >= 20`, `sci_reports >= 1`, at least
+   4 `checkout-demo` traces, and at least one complete SCI report;
+4. `docker compose down -v --remove-orphans` in an `if: always()` step.
+
+Result on run `52471234247` (commit `b8d7887`, `ubuntu-latest` runner; step log):
+
+* feeder exit code 0; imported snapshots CodeCarbon 1, PowerJoular 10, Kepler 2, generic 3;
+  4 `checkout-demo` traces through the real Collector; current-window synthetic observation
+  inserted 2;
+* allocation run `alr_f362931ddfce4d09`: **6 of 18 observations**, **20 spans**,
+  **50.250 J allocated**, **11,009.750 J unattributed**, conservation ratio 0.0045;
+* synthetic SCI report `sci_0d781e1d2eff486c`: `complete`, `62.5 gCO2e per synthetic
+  checkout request` (R = 4);
+* `health: ok {'schema_version': 1, 'spans': 20, 'observations': 18, 'allocations': 20,
+  'sci_reports': 1, 'db_path': '/data/tracecarbon.db'}`;
+* `smoke ok: traces=4 sci=62.5 gCO2e per synthetic checkout request`.
+
+The preceding run `52470483565` (commit `4775d77`) also passed the smoke test
+(allocation run `alr_632bbb80a32b4518`, 50.103 J allocated). The feeder's wait-for-all-spans
+fix was added after a local run showed the allocation could see fewer than 20 spans.
 
 ## 4. Test coverage summary
 
@@ -222,6 +266,7 @@ result above is on the seeded database).
 | Allocation | `tests/` | Half-open windows, uniform power, equal share, overlapping-window skip, stronger-tier precedence, conservation identity, quality cap, determinism, recomputation |
 | SCI | `tests/` | Formula, unit normalisation, incomplete inputs with no result, evidence warnings, report hash, Markdown export, API validation |
 | Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database, series coverage gaps (merging half-open windows, truncation), correlated-trace projection |
+| Compose / CI smoke | `.github/workflows/ci.yml` | Build, Trivy scan, compose config, full Compose stack on the runner (feeder exit 0, health counts, 4 live traces, complete synthetic SCI report), teardown |
 | Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV, Kepler Prometheus deltas and zone selection, generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id |
 | API | `tests/test_api.py` | All `/api/v1/*` routes incl. single-allocation lookup, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, OTLP endpoint, measurement detail coverage/correlation |
 | CLI | `tests/test_cli.py` | Seed, import (file and stdin), `TRACECARBON_MAX_IMPORT_BYTES` enforcement (exit 2), correlate, allocate, SCI, status, serve |
@@ -233,14 +278,13 @@ or the network.
 
 ## 5. What was not executed
 
-* **Docker Compose on a GitHub runner.** CI's `docker` job builds the image, scans it with
-  Trivy and validates `docker compose config --quiet`, but it does not run
-  `docker compose up`; the full stack run was executed locally on Windows Docker Desktop
-  (§3). The image is architecture-agnostic Python, but no other host was exercised.
-* **Docker Compose with the browser e2e script.** The browser check was run against the
-  seeded demo database, not the bare Compose database (which has no SCI reports).
+* **Browser e2e in CI or inside the Docker stack.** The browser check ran locally on
+  Microsoft Edge: against the seeded demo and against a fresh database populated by the
+  Compose feeder on local processes. CI runs the Compose stack and asserts its API state,
+  but does not install Playwright/Edge on the runner.
 * **Non-Edge browsers.** Browser checks ran on Microsoft Edge only.
-* **Non-Edge browsers.** Browser checks ran on Microsoft Edge only.
+* **Non-Linux Docker hosts / other architectures.** Compose runs on the GitHub
+  `ubuntu-latest` runner (amd64) and on Windows Docker Desktop; arm64 was not exercised.
 * **Real hardware or real measurement tools.** No CodeCarbon run, Kepler exporter,
   PowerJoular process, Scaphandre or GMT instance was executed. Adapters were verified
   against format-faithful synthetic files only.
@@ -252,7 +296,7 @@ or the network.
 | Research documented with primary sources and checked dates | Met | [RESEARCH.md](RESEARCH.md), checked 2026-12-27 |
 | Competitor overlap and differentiation documented honestly | Met | [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md) |
 | Current SCI and OTel specifications verified | Met | SCI v1.1.0 / ISO/IEC 21031:2024 reference / `sci-otel` Pre-Draft status recorded in [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md) |
-| Local demo startable from a clean checkout with documented commands | Met (with caveat) | Wheel installed in fresh venv and served; full clean `git clone` not possible locally |
+| Local demo startable from a clean checkout with documented commands | Met | CI checks out a clean clone on Ubuntu and Windows and runs the suite; the Compose smoke test starts the documented stack from that checkout; wheel also installed in a fresh venv and served locally |
 | Sample service emits real OpenTelemetry traces | Met | `apps/demo-service` with OTel SDK 1.46.2; real OTLP/HTTP traces observed (5 spans per checkout) |
 | Verified measurement source or documented import adapter supplies observations | Met (fixtures only) | Four working adapters, exercised on synthetic snapshots; no live measurement tool was run |
 | Trace-to-measurement correlation works on the demo | Met | Seeded demo and live feeder run both correlated spans to container/host-scoped observations |
@@ -261,19 +305,18 @@ or the network.
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 150 Python (95.05 % coverage), 14 Vitest, e2e passed on the seeded demo; CI green on 4 Python jobs on GitHub |
+| Unit, integration, UI tests pass | Met | 150 Python (95.05 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database; CI green on 4 Python jobs and the Compose smoke test on GitHub |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | Met | CI runs `52467634059` and `52469021495` on `main` green; PR runs `52468401778`, `52468460508`, #11 and #12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
+| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52471234247`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
 
-1. **`docker compose up` is not exercised in CI** (see §5). CI builds, scans and validates
-   the Compose file; the full stack was run locally on Windows Docker Desktop and the
-   image itself is built on Linux in CI. A Compose smoke test on a GitHub runner would
-   close this gap.
+1. **Browser e2e is not part of CI.** The Compose smoke test asserts API state on the
+   runner; the Playwright + axe UI check runs locally on Edge (seeded database and a fresh
+   feeder-populated database). Adding a Playwright browser install to CI would close this.
 2. **Demo-service version pin.** The `telemetry` argument is a FastAPI 0.168+ feature. The
    requirements file pins the lower bound; the local run used FastAPI 0.168.5, and the
    Compose build resolved the same minimum-range requirement successfully on the pass
@@ -309,14 +352,17 @@ or the network.
 14. **Measurement-detail correlation is derived on read.** `correlation` lists spans that
     match under the current stored data (up to 20 traces, with ambiguous candidates counted
     separately). It is not stored evidence and changes as new spans or observations arrive.
+15. **The Compose feeder's SCI report is illustrative only.** It exists so the SCI screen
+    has content on a bare Compose database; every input is a labelled synthetic fixture.
 
 ## 8. Roadmap (based on validated gaps)
 
-* **Now (v0.1.x):** add a Compose smoke test to CI (`docker compose up -d`, wait for the
-  feeder, query health); add a Scaphandre Prometheus adapter and a Kepler HTTP snapshot
-  fetcher; broaden browser checks to Firefox/Chromium via Playwright's own browsers;
-  produce an SCI report in the Compose feeder so the whole UI can be exercised on the
-  bare Compose database.
+* **Done since v0.1.0:** Compose smoke test in CI; synthetic SCI report in the Compose
+  feeder; race-free feeder that waits for all spans; browser e2e verified on a fresh
+  feeder-populated database.
+* **Now (v0.1.x):** add a Scaphandre Prometheus adapter and a Kepler HTTP snapshot fetcher;
+  broaden browser checks to Firefox/Chromium via Playwright's own browsers; run the browser
+  e2e in CI against the Compose stack.
 * **Next (v0.2):** pluggable allocation policies (e.g. CPU-time weighted share) behind the
   same conservation checks; multi-window allocation summaries per service; optional
   token/auth for the API; CSV export of observations and allocations; operator retention
@@ -327,9 +373,10 @@ or the network.
 
 ## 9. Next concrete task
 
-Add the Compose smoke test to the CI `docker` job (bring the stack up, wait for the
-`demo-measurements` container to exit 0, assert `GET /api/v1/health` shows the live traces
-and allocations, then `docker compose down -v`), using the `ctr-checkout-demo` topology
-recorded in §3 so the check does not regress. Then work through the v0.2 roadmap items.
-If a GitHub-only step fails in future runs, fix it and update this document with the run
-URL.
+Implement the `scaphandre-prometheus` adapter (listed as `planned` today): parse
+Scaphandre's Prometheus exposition for RAPL/estimator power or energy per host/process/
+container scope into normalized observations with source, scope, window and limitations,
+add format-faithful synthetic fixtures and tests, document the scope limits honestly
+(process/container split is estimated from CPU time by Scaphandre), and update the adapter
+status tables. Then add a Kepler HTTP snapshot fetcher and the CI browser-e2e run. If a
+GitHub-only step fails in future runs, fix it and update this document with the run URL.
