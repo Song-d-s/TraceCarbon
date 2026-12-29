@@ -86,6 +86,8 @@ All notable changes to TraceCarbon are documented here. The format follows
   screenshots uploaded as the `e2e-screenshots` artifact (18,139,483 bytes).
 * GitHub Actions run `52493864739` (commit `af93eee`): all six jobs green, documentation-only
   follow-up recording the Kepler fetcher run.
+* GitHub Actions run `52498868427` (commit `97742bb`): all six jobs green, documentation-only
+  follow-up recording the browser e2e pass and CI run `52498285690`.
 * Local: **220 Python tests passed**, 95.39 % coverage (62 new fetcher tests, using an
   in-process HTTP stub only — no real Prometheus or internet call); ruff check/format clean
   (`40 files already formatted`) and `mypy` clean (`23 source files`); wheel

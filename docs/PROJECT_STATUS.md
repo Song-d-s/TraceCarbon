@@ -75,6 +75,7 @@ Workflow runs observed through the GitHub API:
 | CI `52482514976` (commit `21852a4`) | push to `main` | **Success** — all six jobs green (Web UI, Docker build with Trivy + Compose smoke test, Python 3.11/3.12 × Ubuntu/Windows; Dependency review skipped on push); first run including the Kepler HTTP snapshot fetcher and its 62 tests |
 | CI `52493864739` (commit `af93eee`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording the Kepler fetcher run |
 | CI `52498285690` (commit `a8fd08e`) | push to `main` | **Success** — all six jobs green; first run with **browser e2e in CI (Chromium + Firefox) against the live Compose stack**. Docker job: smoke `health=ok spans=20 observations=30 allocations=20 sci_reports=1`, `smoke ok: traces=4 sci=62.5 gCO2e`, e2e *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* for both browsers, `e2e-screenshots` artifact uploaded (18,139,483 bytes, artifact ID `18135930137`) |
+| CI `52498868427` (commit `97742bb`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording the browser e2e pass and run `52498285690`. (This table itself was updated in the next docs-only commit.) |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
