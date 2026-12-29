@@ -4,7 +4,8 @@ Snapshot date: **2026-12-29**. Version: **0.1.0 (alpha)**. The repository is pub
 <https://github.com/gaurav09x/TraceCarbon> (branch `main`, public), with a pre-release at
 <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0>. GitHub Actions CI is green
 on `main` and on pull requests; the release workflow built and published the assets (see
-§3).
+§3). Post-release commits on `main` since tag `v0.1.0` are under `[Unreleased]` in
+`CHANGELOG.md`.
 
 This document records what was **actually executed** in the build environment, what was
 only written or statically reviewed, and what remains open. Counts and command outputs
@@ -33,7 +34,7 @@ below are copied from real runs, not projections.
 | 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v1, five working adapters + synthetic generator + two honestly listed planned adapters, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed; 22 screenshots in `docs/screenshots/` |
 | 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows |
-| 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52471234247`; earlier `52467634059`, `52469021495`, `52470483565`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner (§3). The first CI run exposed two failures that were fixed (see §3) |
+| 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52474826502`; earlier `52467634059`, `52469021495`, `52470483565`, `52471234247`, `52471755723`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner (§3). The first CI run exposed two failures that were fixed (see §3) |
 
 ## 3. Commands actually run (final pass)
 
@@ -69,6 +70,8 @@ Workflow runs observed through the GitHub API:
 | CI `52469765503` (commit `0bd07b7`) | push to `main` | **Success** — all 6 jobs green |
 | CI `52470483565` (commit `4775d77`) | push to `main` | **Success** — first run with the **Compose smoke test** in the `docker` job; stack green on the GitHub Ubuntu runner |
 | CI `52471234247` (commit `b8d7887`) | push to `main` | **Success** — Compose smoke test with the race-free feeder (waits for all five spans per trace) |
+| CI `52471755723` (commit `a702f17`) | push to `main` | **Success** — all six jobs green |
+| CI `52474826502` (commit `83ebc89`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test); first run including the Scaphandre adapter and fixture |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -286,6 +289,20 @@ The preceding run `52470483565` (commit `4775d77`) also passed the smoke test
 (allocation run `alr_632bbb80a32b4518`, 50.103 J allocated). The feeder's wait-for-all-spans
 fix was added after a local run showed the allocation could see fewer than 20 spans.
 
+Result on run `52474826502` (commit `83ebc89`, first run with the Scaphandre adapter; step
+log):
+
+* feeder exit code 0; imported snapshots CodeCarbon 1, PowerJoular 10, Kepler 2,
+  **Scaphandre 12**, generic 3; 4 `checkout-demo` traces (20 spans) through the real
+  Collector; current-window synthetic observation inserted 2;
+* allocation run `alr_b1ef8fdcaab94eeb`: `observations=15/30 allocated`, **20 spans**,
+  **50.205 J allocated**, **12,499.795 J unattributed**, conservation ratio 0.0040;
+* synthetic SCI report `sci_6646eb4f286d4bec`: `complete`, `62.5 gCO2e per synthetic
+  checkout request` (R = 4);
+* `health: ok {'schema_version': 1, 'spans': 20, 'observations': 30, 'allocations': 20,
+  'sci_reports': 1, 'db_path': '/data/tracecarbon.db'}`;
+* `smoke ok: traces=4 sci=62.5 gCO2e per synthetic checkout request`.
+
 ## 4. Test coverage summary
 
 | Area | Where | What it covers |
@@ -340,7 +357,7 @@ or the network.
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52471234247`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
+| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52474826502`, with the Scaphandre fixture and `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
 

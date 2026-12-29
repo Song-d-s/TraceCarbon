@@ -47,6 +47,12 @@ All notable changes to TraceCarbon are documented here. The format follows
 * Local: **158 Python tests passed**, 95 % coverage; ruff check/format and mypy clean;
   Vitest 14 passed; web lint/build/audit clean; feeder run on a fresh database stored 30
   observations (12 from Scaphandre) with no documented secret value in the stored rows.
+* GitHub Actions run `52474826502` (commit `83ebc89`): all six jobs green, including the
+  Compose smoke test on `ubuntu-latest` with the Scaphandre fixture (feeder exit 0; imported
+  CodeCarbon 1, PowerJoular 10, Kepler 2, Scaphandre 12, generic 3; allocation run
+  `alr_b1ef8fdcaab94eeb` with 20 spans, 50.205 J allocated, 12,499.795 J unattributed,
+  conservation 0.0040; SCI report `sci_6646eb4f286d4bec` complete at 62.5 gCO2e; health
+  `spans=20 observations=30 allocations=20 sci_reports=1`).
 * GitHub Actions run `52471234247` (commit `b8d7887`): all six jobs green, including the
   Compose smoke test on `ubuntu-latest` (feeder exit 0; allocation run
   `alr_f362931ddfce4d09` with 6/18 observations, 20 spans, 50.250 J allocated, 11,009.750 J
