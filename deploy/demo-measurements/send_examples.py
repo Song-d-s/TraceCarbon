@@ -154,17 +154,35 @@ def _drive_demo_service() -> tuple[datetime, datetime, int]:
     return first_start, last_end, successes + 1
 
 
+# One /checkout call emits a server span plus four internal child spans.
+SPANS_PER_CHECKOUT = 5
+
+
 def _wait_for_traces(expected: int, timeout: float = 30.0) -> None:
+    """Wait until every driven checkout trace has arrived with all of its spans.
+
+    The demo service exports spans in a batch, so a trace can become visible with only its
+    root span before its children arrive. Allocating before all spans are stored would
+    leave the children without a share and make the feeder's result timing-dependent.
+    """
     deadline = time.monotonic() + timeout
     total = 0
+    spans = 0
     while time.monotonic() < deadline:
-        _, payload = _http_json("GET", f"{TRACECARBON_URL}/api/v1/traces?service={EXAMPLE_SERVICE}&limit=5")
+        _, payload = _http_json(
+            "GET", f"{TRACECARBON_URL}/api/v1/traces?service={EXAMPLE_SERVICE}&limit={expected}"
+        )
         total = int(payload.get("total", 0))
-        if total >= expected:
-            _log(f"{total} {EXAMPLE_SERVICE} traces are visible in TraceCarbon")
+        traces = payload.get("traces", [])
+        spans = sum(int(trace.get("span_count", 0)) for trace in traces[:expected])
+        if total >= expected and spans >= expected * SPANS_PER_CHECKOUT:
+            _log(f"{total} {EXAMPLE_SERVICE} traces ({spans} spans) are visible in TraceCarbon")
             return
-        time.sleep(1.0)
-    raise SystemExit(f"error: only {total} of {expected} demo traces arrived within {timeout:.0f}s")
+        time.sleep(0.5)
+    raise SystemExit(
+        f"error: only {total} demo traces / {spans} spans arrived within {timeout:.0f}s "
+        f"(expected {expected} traces / {expected * SPANS_PER_CHECKOUT} spans)"
+    )
 
 
 def _live_observation_payload(first_start: datetime, last_end: datetime) -> dict[str, Any]:
