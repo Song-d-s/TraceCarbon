@@ -8,6 +8,14 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Browser e2e in CI on Chromium and Firefox.** `apps/web/e2e/ui-check.mjs` now accepts
+  `TRACECARBON_BROWSERS=chromium,firefox` (or `edge`, `chrome`, or a mix), launches
+  Playwright's bundled Chromium/Firefox or a local executable per engine, prefixes
+  screenshots with the browser name when several are requested, and ignores Firefox's
+  `NS_BINDING_ABORTED` for requests cancelled by navigation (as it already did Chromium's
+  `net::ERR_ABORTED`). The `Docker build` CI job now installs Node 22, web dependencies and
+  Playwright's Chromium and Firefox (`--with-deps`) and runs the e2e check against the live
+  Compose stack on port 8420, uploading the screenshots as the `e2e-screenshots` artifact.
 * **Kepler HTTP snapshot fetcher** (`tracecarbon fetch kepler` and `POST /api/v1/fetch/kepler`)
   for Prometheus-compatible `/api/v1/query_range` endpoints. It queries
   `kepler_container_cpu_joules_total{zone="package"}` over an explicit ISO-8601 range and

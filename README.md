@@ -272,14 +272,22 @@ npm run lint; npm run typecheck; npm test -- --run; npm run build
 npm run test:e2e     # Playwright + axe against a running seeded server on :8420
 ```
 
+The browser check uses a locally installed Edge/Chrome when present and otherwise
+Playwright's bundled Chromium. To run it in other engines, install them once with
+`npx playwright install chromium firefox` and set
+`TRACECARBON_BROWSERS=chromium,firefox` (or `edge`, `chrome`, or a comma-separated mix).
+Pass names are prefixed with the browser name when that variable is set, so the default
+local run still writes the unprefixed `desktop-*`/`mobile-*` screenshots in
+`docs/screenshots/`.
+
 Python tests use deterministic synthetic fixtures only — no live hardware, grid API or
 internet access; the fetcher tests talk to an in-process HTTP stub on `127.0.0.1`. The
 browser check visits all seven routes at desktop and mobile sizes, exercises
 filtering, span selection, allocation, measurement detail and the incomplete/complete SCI
 flow, and fails on console errors or serious/critical axe violations. CI also runs
 `ruff format --check`, `pip-audit`, `npm audit`, `docker build` with a Trivy image scan,
-the full Compose stack as a smoke test, and dependency review. See
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+the full Compose stack as a smoke test, browser e2e (Chromium and Firefox) against that
+Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Documentation
 
@@ -308,17 +316,17 @@ the full Compose stack as a smoke test, and dependency review. See
   Prometheus deployment. Its fetch routes (`POST /api/v1/fetch/kepler` and
   `tracecarbon fetch kepler`) make outbound HTTP requests to operator-supplied URLs and are
   unauthenticated like the rest of the API; restrict them at the network/proxy layer.
-- Browser check verified with Microsoft Edge on Windows; other browsers are not exercised
-  by the scripted check.
+- The browser check is verified on Microsoft Edge, Playwright Chromium and Playwright
+  Firefox. Safari/WebKit is not exercised by the scripted check.
 
 ## Roadmap
 
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** run the browser e2e check in CI against the Compose stack and broaden
-  it to Firefox/Chromium. (A Scaphandre Prometheus-snapshot adapter and a Kepler Prometheus
-  fetcher are now available; live querying for Scaphandre is not built in.)
+* **Now (v0.1.x):** browser e2e now runs in CI against the Compose stack in Chromium and
+  Firefox, and locally on Edge. A Scaphandre Prometheus-snapshot adapter and a Kepler
+  Prometheus fetcher are available; live querying for Scaphandre is not built in.
 * **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
   same conservation checks; per-service multi-window allocation summaries; optional
   token/auth for the API; CSV export of observations and allocations; operator retention

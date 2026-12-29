@@ -8,7 +8,7 @@
 | Node.js / npm | 26.13.0 / 12.2.2 locally; CI uses Node 22 | Needed only to build/test `apps/web` |
 | Git | any recent | Repository is not initialised by the build scripts |
 | Docker (optional) | CLI 29.9.3 / Compose v5.7.0 with Docker Desktop running | Needed only for container build/Compose; the 2026-12-29 verification pass ran both |
-| Browser (optional) | Edge/Chrome installed | Used by Playwright UI checks |
+| Browser (optional) | Edge/Chrome installed; Playwright Chromium + Firefox (`npx playwright install chromium firefox`) | Used by Playwright UI checks; the default run finds Edge/Chrome or falls back to bundled Chromium |
 
 No live hardware, no grid API and no internet access are required for the test suite. The
 Kepler fetcher tests bind a throwaway HTTP stub on `127.0.0.1` to exercise the real
@@ -63,19 +63,32 @@ and the Vite dev server in another. The production bundle is served at `/` by Fa
 
 ## Browser/UI checks
 
-Playwright is installed as a dev dependency of `apps/web` and uses the local Edge or
-Chrome executable (no browser download needed). The scripted check:
+Playwright is installed as a dev dependency of `apps/web`. By default the check uses a
+locally installed Edge or Chrome executable (no browser download needed), falling back to
+Playwright's bundled Chromium. To exercise other engines, install them once and choose them
+with `TRACECARBON_BROWSERS`:
 
 ```powershell
 cd apps/web
-npm run test:e2e
+npx playwright install chromium firefox        # once per machine (CI uses --with-deps on Linux)
+npm run test:e2e                               # local Edge/Chrome or bundled Chromium
+$env:TRACECARBON_BROWSERS = "chromium,firefox"
+npm run test:e2e                               # runs each engine in turn
 ```
+
+Supported names are `chromium`, `firefox`, `edge` and `chrome`; a comma-separated list runs
+each in turn. `TRACECARBON_BROWSER_EXECUTABLE` overrides the Chromium-engine executable
+(firefox always uses Playwright's build). When `TRACECARBON_BROWSERS` is set, screenshots
+and failure labels are prefixed with the browser name so runs never overwrite each other.
 
 It expects a server at `TRACECARBON_BASE_URL` (default `http://127.0.0.1:8420`) seeded
 with the synthetic demo, visits all seven routes (six sections; traces and trace detail are
 separate routes) at desktop and mobile widths, fails on console errors or unlabelled
-controls, checks the synthetic banner and saves screenshots to `docs/screenshots/`. See
-[PROJECT_STATUS.md](PROJECT_STATUS.md) for what was actually run during this build.
+controls, checks the synthetic banner and saves screenshots to `docs/screenshots/` (or
+`TRACECARBON_SCREENSHOT_DIR`). CI's `Docker build` job runs the check against the live
+Compose stack on port 8420 in Chromium and Firefox and uploads the screenshots as the
+`e2e-screenshots` artifact. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for what was
+actually run during this build.
 
 ## Environment variables
 
@@ -87,6 +100,11 @@ controls, checks the synthetic banner and saves screenshots to `docs/screenshots
 | `TRACECARBON_EXTRA_SPAN_ATTRIBUTES` | unset | Comma-separated extra span attribute keys to keep beyond the built-in allow-list (lower-cased). Resource attributes are not extended. |
 | `TRACECARBON_MAX_IMPORT_BYTES` | `26214400` (25 MiB) | Maximum measurement snapshot size accepted by the API and the CLI `import` command |
 | `TRACECARBON_MAX_OTLP_BYTES` | `26214400` (25 MiB) | Maximum decoded OTLP request body accepted at `POST /v1/traces`; gzip `Content-Encoding` is decompressed with this bound (compressed and decoded bodies over the cap are rejected with 413/400, bad gzip with 400) |
+| `TRACECARBON_BASE_URL` | `http://127.0.0.1:8420` | Server the browser e2e check targets |
+| `TRACECARBON_BROWSERS` | unset (local Edge/Chrome, else bundled Chromium) | Comma-separated browser engines for the e2e check: `chromium`, `firefox`, `edge`, `chrome` |
+| `TRACECARBON_BROWSER_EXECUTABLE` | unset | Explicit Chromium-engine executable for the e2e check |
+| `TRACECARBON_SCREENSHOT_DIR` | `docs/screenshots` | Where the e2e check writes screenshots |
+| `TRACECARBON_E2E_STRICT_A11Y` | unset | `1` treats moderate axe findings as e2e failures too |
 
 An `.env.example` documents these values; nothing loads `.env` automatically except your
 shell or process manager.
@@ -120,8 +138,12 @@ screenshots/                            Working screenshots (docs/screenshots ho
   `docker compose config --quiet`, and a **Compose smoke test**: `docker compose up -d
   --build`, wait for the one-shot `demo-measurements` container to exit 0, assert through
   `GET /api/v1/health` and the list endpoints that 20 spans / 30 observations / 20
-  allocations / 1 complete SCI report and 4 `checkout-demo` traces are stored, then
-  `docker compose down -v --remove-orphans` (`if: always()`).
+  allocations / 1 complete SCI report and 4 `checkout-demo` traces are stored; while the
+  stack is still up it installs the web dependencies and Playwright's Chromium and Firefox,
+  runs `npm run test:e2e` against `http://127.0.0.1:8420` with
+  `TRACECARBON_BROWSERS=chromium,firefox` (uploading the screenshots as the
+  `e2e-screenshots` artifact), then `docker compose down -v --remove-orphans`
+  (`if: always()`).
 * **dependency-review** on pull requests.
 
 `.github/workflows/release.yml` runs on `v*.*.*` tags: builds sdist/wheel, builds the web

@@ -7,25 +7,67 @@
 //
 // Options (environment variables):
 //   TRACECARBON_BASE_URL                 default http://127.0.0.1:8420
-//   TRACECARBON_BROWSER_EXECUTABLE       explicit Chrome/Edge/Chromium executable
-//   TRACECARBON_SCREENSHOT_DIR           default ../../docs/screenshots
+//   TRACECARBON_BROWSERS                 comma-separated list of browsers to run in turn:
+//                                        `chromium` / `firefox` use Playwright's own browsers
+//                                        (`npx playwright install chromium firefox`), `edge`
+//                                        and `chrome` use locally installed executables. When
+//                                        unset, a locally installed Edge/Chrome is used if
+//                                        found, otherwise Playwright's bundled Chromium.
+//   TRACECARBON_BROWSER_EXECUTABLE       explicit Chrome/Edge/Chromium executable (chromium engine)
+//   TRACECARBON_SCREENSHOT_DIR           default ../../../docs/screenshots
 //   TRACECARBON_E2E_STRICT_A11Y=1        treat moderate axe findings as failures too
 //
-// The check uses the locally installed Edge or Chrome (no browser download), visits every
-// screen at desktop and mobile widths, asserts the synthetic banner, fails on console or
-// page errors, checks that form controls have accessible names, runs axe-core, and writes
-// screenshots for review.
+// With TRACECARBON_BROWSERS set, pass names are prefixed with the browser name (for example
+// `firefox-desktop-overview.png`) so several browsers never overwrite each other's
+// screenshots or failure labels. The default local Edge/Chrome run keeps the unprefixed
+// `desktop-*` / `mobile-*` names used for docs/screenshots.
+//
+// The check visits every screen at desktop and mobile widths, asserts the synthetic banner,
+// fails on console or page errors, checks that form controls have accessible names, runs
+// axe-core, and writes screenshots for review.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, firefox } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const baseUrl = (process.env.TRACECARBON_BASE_URL ?? 'http://127.0.0.1:8420').replace(/\/$/, '');
 const screenshotDir = path.resolve(here, process.env.TRACECARBON_SCREENSHOT_DIR ?? '../../../docs/screenshots');
 const strictA11y = process.env.TRACECARBON_E2E_STRICT_A11Y === '1';
+const ENGINES = { chromium, firefox };
+
+function resolveBrowsers() {
+  const explicitExe = process.env.TRACECARBON_BROWSER_EXECUTABLE;
+  const requested = (process.env.TRACECARBON_BROWSERS ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+  if (requested.length === 0) {
+    const local = findExecutable();
+    return [{ name: 'chromium', engine: 'chromium', executablePath: local, explicit: false }];
+  }
+  if (explicitExe && !fs.existsSync(explicitExe)) {
+    throw new Error(`TRACECARBON_BROWSER_EXECUTABLE does not exist: ${explicitExe}`);
+  }
+  return requested.map((name) => {
+    if (name === 'chromium' || name === 'edge' || name === 'chrome') {
+      const executablePath = explicitExe ?? (name === 'chromium' ? undefined : findExecutable());
+      if (!executablePath && name !== 'chromium') {
+        throw new Error(
+          `No local ${name} executable found. Set TRACECARBON_BROWSER_EXECUTABLE or use TRACECARBON_BROWSERS=chromium.`,
+        );
+      }
+      return { name, engine: 'chromium', executablePath, explicit: true };
+    }
+    if (name === 'firefox') {
+      // Firefox always uses Playwright's bundled build; the executable override is for Chromium.
+      return { name: 'firefox', engine: 'firefox', executablePath: undefined, explicit: true };
+    }
+    throw new Error(`Unknown browser "${name}" in TRACECARBON_BROWSERS (supported: chromium, firefox, edge, chrome)`);
+  });
+}
 
 function findExecutable() {
   const explicit = process.env.TRACECARBON_BROWSER_EXECUTABLE;
@@ -111,9 +153,11 @@ async function runPass(browser, passName, viewport) {
   });
   page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
   page.on('requestfailed', (request) => {
-    // Aborted requests happen when navigating quickly; only report real failures.
-    if (request.failure()?.errorText !== 'net::ERR_ABORTED') {
-      consoleErrors.push(`requestfailed: ${request.url()} ${request.failure()?.errorText ?? ''}`);
+    // In-flight requests cancelled by fast navigation are reported as errors by both engines:
+    // Chromium uses net::ERR_ABORTED, Firefox uses NS_BINDING_ABORTED. Only report real failures.
+    const errorText = request.failure()?.errorText ?? '';
+    if (errorText !== 'net::ERR_ABORTED' && errorText !== 'NS_BINDING_ABORTED') {
+      consoleErrors.push(`requestfailed: ${request.url()} ${errorText}`);
     }
   });
 
@@ -245,18 +289,27 @@ async function main() {
   const health = await api('/api/v1/health').catch((error) => {
     throw new Error(`Cannot reach ${baseUrl}: ${error.message}. Start the API first.`);
   });
-  const executablePath = findExecutable();
-  if (!executablePath) throw new Error('No local Edge/Chrome executable found. Set TRACECARBON_BROWSER_EXECUTABLE.');
+  const browsers = resolveBrowsers();
   console.log(`TraceCarbon UI check · ${baseUrl} · API ${health.version} · schema ${health.schema_version}`);
-  console.log(`Browser: ${executablePath}`);
+  console.log(
+    `Browsers: ${browsers
+      .map((browser) => `${browser.name}${browser.executablePath ? ` (${browser.executablePath})` : ' (Playwright bundled)'}`)
+      .join(', ')}`,
+  );
   console.log(`Screenshots: ${screenshotDir}`);
 
-  const browser = await chromium.launch({ executablePath, headless: true });
-  try {
-    await runPass(browser, 'desktop', { width: 1440, height: 1000 });
-    await runPass(browser, 'mobile', { width: 390, height: 844 });
-  } finally {
-    await browser.close();
+  for (const browser of browsers) {
+    const engine = ENGINES[browser.engine];
+    const options = { headless: true };
+    if (browser.executablePath) options.executablePath = browser.executablePath;
+    const instance = await engine.launch(options);
+    const prefix = browser.explicit ? `${browser.name}-` : '';
+    try {
+      await runPass(instance, `${prefix}desktop`, { width: 1440, height: 1000 });
+      await runPass(instance, `${prefix}mobile`, { width: 390, height: 844 });
+    } finally {
+      await instance.close();
+    }
   }
 
   if (failures.length > 0) {

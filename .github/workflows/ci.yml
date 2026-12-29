@@ -67,6 +67,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
       - name: Build image
         run: docker build -t tracecarbon:ci .
       - name: Scan image for HIGH/CRITICAL vulnerabilities (Trivy)
@@ -136,6 +141,26 @@ jobs:
               )
           )
           PY
+      - name: Install web dependencies for browser e2e
+        working-directory: apps/web
+        run: npm ci
+      - name: Install Playwright browsers (Chromium and Firefox)
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium firefox
+      - name: Browser e2e against the Compose stack (Chromium and Firefox)
+        working-directory: apps/web
+        env:
+          TRACECARBON_BASE_URL: http://127.0.0.1:8420
+          TRACECARBON_BROWSERS: chromium,firefox
+          TRACECARBON_SCREENSHOT_DIR: ${{ github.workspace }}/e2e-artifacts/screenshots
+        run: npm run test:e2e
+      - name: Upload browser e2e screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-screenshots
+          path: e2e-artifacts/screenshots
+          if-no-files-found: ignore
       - name: Tear down Compose stack
         if: always()
         run: docker compose down -v --remove-orphans
