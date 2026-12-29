@@ -28,5 +28,7 @@ Environment variables:
 
 Spans carry `tracecarbon.workload="synthetic"` and `demo.data="synthetic"`. To cover them
 with energy evidence, import a container-scoped snapshot whose `container_id` matches
-`DEMO_CONTAINER_ID`. In `docker-compose.yml`, `DEMO_CONTAINER_ID=ctr-storefront-01` so the
-bundled synthetic snapshots line up with these spans.
+`DEMO_CONTAINER_ID`. In `docker-compose.yml`, `DEMO_CONTAINER_ID=ctr-checkout-demo` for
+both the service and the feeder's live observation target, deliberately separate from the
+bundled static snapshots on `ctr-storefront-01` so the two never declare conflicting
+targets under one container ID.

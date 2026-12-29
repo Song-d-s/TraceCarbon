@@ -1,3 +1,4 @@
+import gzip
 import json
 
 import pytest
@@ -203,6 +204,44 @@ def test_invalid_payloads_raise_parse_error():
         parse_otlp_request(b"\x08\x01", "application/x-protobuf")
     with pytest.raises(OtlpParseError, match="ends before it starts"):
         parse_otlp_request(build_request(bad_window=True).SerializeToString(), "application/x-protobuf")
+
+
+def test_gzip_encoded_otlp_requests_are_decoded():
+    message = build_request()
+    proto = gzip.compress(message.SerializeToString())
+    spans = parse_otlp_request(proto, "application/x-protobuf", content_encoding="gzip")
+    assert len(spans) == 2
+    assert spans[0].trace_id == "aa" * 16
+
+    body = gzip.compress(json_format.MessageToJson(message).encode("utf-8"))
+    spans_json = parse_otlp_request(body, "application/json", content_encoding="gzip")
+    assert [s.span_id for s in spans_json] == [s.span_id for s in spans]
+
+    identity = parse_otlp_request(
+        message.SerializeToString(), "application/x-protobuf", content_encoding="identity"
+    )
+    assert len(identity) == 2
+
+
+def test_encoded_otlp_requests_are_validated_and_bounded():
+    message = build_request()
+    compressed = gzip.compress(message.SerializeToString())
+
+    with pytest.raises(OtlpParseError, match="unsupported content encoding"):
+        parse_otlp_request(compressed, "application/x-protobuf", content_encoding="br")
+    with pytest.raises(OtlpParseError, match="invalid gzip"):
+        parse_otlp_request(b"not gzip at all", "application/x-protobuf", content_encoding="gzip")
+    with pytest.raises(OtlpParseError, match="invalid gzip"):
+        parse_otlp_request(compressed[:-4], "application/x-protobuf", content_encoding="gzip")
+
+    # A small compressed payload that expands past the limit must be rejected, not buffered.
+    bomb = gzip.compress(b"x" * 5000)
+    with pytest.raises(OtlpParseError, match="exceeds 64 bytes"):
+        parse_otlp_request(bomb, "application/x-protobuf", content_encoding="gzip", max_bytes=64)
+    with pytest.raises(OtlpParseError, match="exceeds 8 bytes"):
+        parse_otlp_request(
+            message.SerializeToString(), "application/x-protobuf", content_encoding="identity", max_bytes=8
+        )
 
 
 def test_json_with_unknown_fields_is_rejected():

@@ -64,6 +64,21 @@ def _list_env(name: str) -> list[str]:
 # Imported snapshots are text (CSV/JSON/Prometheus). 25 MB holds very large Prometheus
 # snapshots without allowing unbounded memory use.
 MAX_IMPORT_BYTES = _int_env("TRACECARBON_MAX_IMPORT_BYTES", 25 * 1024 * 1024)
+# Decoded OTLP request bodies (after gzip, if used) share the same 25 MB bound.
+MAX_OTLP_BODY_BYTES = _int_env("TRACECARBON_MAX_OTLP_BYTES", 25 * 1024 * 1024)
+
+
+async def _read_body_limited(request: Request, limit: int) -> bytes:
+    """Read a request body without buffering more than ``limit`` bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(status_code=413, detail=f"request body exceeds {limit} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
 
 API_DESCRIPTION = f"""
 TraceCarbon API (schema {SCHEMA_VERSION}).
@@ -71,7 +86,7 @@ TraceCarbon API (schema {SCHEMA_VERSION}).
 Five categories of data are kept distinct throughout:
 
 * **observations** - raw measurements or estimates as reported by a source (with evidence class)
-* **spans** - OpenTelemetry traces received over OTLP/HTTP
+* **spans** - OpenTelemetry traces received over OTLP/HTTP (protobuf or JSON, optional gzip)
 * **allocations** - shares of observation energy attributed by a documented policy
 * **SCI reports** - derived calculations over explicitly declared inputs
 * **correlation** - derived on demand, never stored as evidence
@@ -489,13 +504,22 @@ def create_app(
         return result
 
     # ------------------------------------------------------------------ OTLP receiver
-    @app.post("/v1/traces", tags=["otlp"], summary="OTLP/HTTP trace receiver (protobuf or JSON)")
+    @app.post(
+        "/v1/traces", tags=["otlp"], summary="OTLP/HTTP trace receiver (protobuf or JSON, optional gzip)"
+    )
     async def otlp_traces(request: Request) -> Response:
-        body = await request.body()
+        raw = await _read_body_limited(request, MAX_OTLP_BODY_BYTES)
         content_type = request.headers.get("content-type", "")
+        content_encoding = request.headers.get("content-encoding", "")
         policy: RedactionPolicy = request.app.state.redaction
         try:
-            spans = parse_otlp_request(body, content_type, policy)
+            spans = parse_otlp_request(
+                raw,
+                content_type,
+                policy,
+                content_encoding=content_encoding,
+                max_bytes=MAX_OTLP_BODY_BYTES,
+            )
         except OtlpParseError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         db = Database(app.state.db_path)
@@ -504,7 +528,7 @@ def create_app(
             db.insert_spans(spans)
         finally:
             db.close()
-        is_json = "json" in content_type.lower() or (not content_type and body.lstrip()[:1] == b"{")
+        is_json = "json" in content_type.lower() or (not content_type and raw.lstrip()[:1] == b"{")
         if is_json:
             return JSONResponse({"partialSuccess": {}})
         return Response(

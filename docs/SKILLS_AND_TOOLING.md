@@ -43,7 +43,7 @@ They were not simulated or claimed as used; equivalent discipline was applied di
 | Vite + React + TypeScript | web | `apps/web`. |
 | Vitest + Testing Library | web | Component tests. |
 | Playwright | UI check harness | Headless Edge/Chrome against the running app, screenshots and axe-core accessibility scan. |
-| Docker CLI | present, **daemon not running** at the time of building | Dockerfile/Compose were written and statically reviewed, but container build/run could not be executed locally. CI defines `docker build`, a Trivy image scan and `docker compose config`. |
+| Docker CLI / Compose | present; daemon was not running during the initial build, but was started via Docker Desktop on 2026-12-29 | `docker build`, Trivy image scan and `docker compose up` were then executed for real and passed; see [PROJECT_STATUS.md](PROJECT_STATUS.md). |
 | Git | not initialised at start | Repository was not a git repo when work began; initialisation is performed separately. |
 
 ## Web research method

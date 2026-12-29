@@ -141,8 +141,11 @@ uvicorn, OpenTelemetry SDK and OTLP/HTTP exporter).
 
 The service does not claim spans are energy measurements. Spans carry container
 `ctr-checkout-demo` by default; the bundled example snapshots target `ctr-storefront-01`.
-To make them overlap, run the service with `DEMO_CONTAINER_ID=ctr-storefront-01` (Compose
-does this) or import a snapshot whose `container_id` matches. Timestamps must also overlap:
+Compose keeps these separate (`DEMO_CONTAINER_ID=ctr-checkout-demo` for both the service
+and the feeder's live observation) so the static fixtures and live traces never conflict.
+To make spans overlap the static snapshots instead, run the service with
+`DEMO_CONTAINER_ID=ctr-storefront-01` (outside Compose, to avoid clashing with the
+fixtures) or import a snapshot whose `container_id` matches. Timestamps must also overlap:
 the static files under `examples/` are fixed at 2026-03-01, so a live demo needs a
 current-window observation such as the one `deploy/demo-measurements/send_examples.py`
 generates.
@@ -237,11 +240,13 @@ synthetic. The stack is for evaluation only.
 The one-shot feeder can also be run against local processes (not containers): start
 `tracecarbon serve --db data/feed.db` (optionally after `tracecarbon demo seed --db
 data/feed.db --reset`), start `apps/demo-service/app.py` with
-`DEMO_CONTAINER_ID=ctr-storefront-01` and `DEMO_HOST_NAME=demo-host`, then run the script
-with `DEMO_SERVICE_URL` and the same container/host values. This was how the feeder was
-tested while the Docker daemon was unavailable.
+`DEMO_CONTAINER_ID=ctr-checkout-demo` and `DEMO_HOST_NAME=demo-host`, then run the script
+with `DEMO_SERVICE_URL` and the same container/host values.
 
-Docker was not running when this repository was assembled, so `docker compose up` was not
-executed locally; the feeder and demo service were exercised as local processes instead.
-See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the verification status of the container
-files.
+The Compose stack was executed for real on Docker Desktop on 2026-12-29: `demo-measurements`
+exited 0, 4 `checkout-demo` traces (20 spans) arrived through the OpenTelemetry Collector
+(gzip OTLP/HTTP), and the allocation run covered 6 of 18 observations / 20 spans. The
+Collector forwards compressed requests, which is why `POST /v1/traces` accepts
+`Content-Encoding: gzip`. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for measured numbers
+and caveats (the bare Compose database has no SCI reports, so the UI e2e script should be
+run against the seeded demo database).

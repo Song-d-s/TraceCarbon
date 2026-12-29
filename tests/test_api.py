@@ -1,3 +1,4 @@
+import gzip
 import io
 import json
 
@@ -634,6 +635,43 @@ def test_otlp_protobuf_ingestion_and_trace_detail(client):
     assert span["attributes"] == {"http.request.method": "POST"}
     assert detail["spans"][0]["correlation"]["status"] == "unmatched"
     assert client.get("/api/v1/services").json()["services"][0]["service_name"] == "checkout"
+
+
+def test_otlp_gzip_ingestion_and_receiver_limits(client, monkeypatch):
+    from tracecarbon.api import app as app_module
+
+    payload = gzip.compress(_otlp_proto("ee"))
+    response = client.post(
+        "/v1/traces",
+        content=payload,
+        headers={"content-type": "application/x-protobuf", "content-encoding": "gzip"},
+    )
+    assert response.status_code == 200
+    assert client.get(f"/api/v1/traces/{'ee' * 16}").json()["span_count"] == 1
+
+    unsupported = client.post(
+        "/v1/traces",
+        content=payload,
+        headers={"content-type": "application/x-protobuf", "content-encoding": "br"},
+    )
+    assert unsupported.status_code == 400
+    assert "unsupported content encoding" in unsupported.json()["detail"]
+
+    monkeypatch.setattr(app_module, "MAX_OTLP_BODY_BYTES", 100)
+    # Compressed request bodies over the cap are refused before decoding.
+    too_large = client.post(
+        "/v1/traces", content=b"x" * 101, headers={"content-type": "application/x-protobuf"}
+    )
+    assert too_large.status_code == 413
+    assert "exceeds 100 bytes" in too_large.json()["detail"]
+    # A gzip bomb below the compressed cap but above the decoded cap is rejected.
+    bomb = client.post(
+        "/v1/traces",
+        content=gzip.compress(b"x" * 5000),
+        headers={"content-type": "application/x-protobuf", "content-encoding": "gzip"},
+    )
+    assert bomb.status_code == 400
+    assert "decompressed OTLP request exceeds 100 bytes" in bomb.json()["detail"]
 
 
 def test_otlp_json_ingestion_and_duplicate_span_is_idempotent(client):

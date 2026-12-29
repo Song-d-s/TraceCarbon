@@ -71,8 +71,11 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
 * No CORS middleware is added: browser calls from another origin are blocked by default.
 * Import size cap: `TRACECARBON_MAX_IMPORT_BYTES` (default 25 MiB) enforced by the API
   multipart handler and by the CLI before reading a file.
-* Request body for OTLP is read in memory; put a request-size limit on any proxy in front
-  of TraceCarbon for public exposure.
+* OTLP body cap: `TRACECARBON_MAX_OTLP_BYTES` (default 25 MiB) bounds both the raw request
+  and its gzip-decoded payload at `POST /v1/traces`; gzip is decompressed incrementally up
+  to the cap (oversized or corrupt gzip returns 400), unsupported encodings return 400 and
+  oversized bodies 413. The body is still read in memory after that bound; put a
+  request-size limit on any proxy in front of TraceCarbon for public exposure.
 * List endpoints cap `limit` at 200; search strings cap at 120 characters and escape LIKE
   metacharacters.
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import zlib
 from datetime import UTC
 from typing import Any
 
@@ -33,6 +34,9 @@ __all__ = [
 ]
 
 MAX_ATTRIBUTE_STRING = 512
+# Upper bound on a decoded OTLP request body. The API overrides this with
+# TRACECARBON_MAX_OTLP_BYTES; the default keeps direct callers bounded too.
+MAX_OTLP_BODY_BYTES = 25 * 1024 * 1024
 
 # Default privacy posture: span attributes are stored only when allow-listed.
 # Resource attributes carry identity and are redacted by key instead.
@@ -297,11 +301,46 @@ def _ns_to_dt(ns: int) -> Any:
     return datetime.fromtimestamp(ns / 1_000_000_000, tz=UTC)
 
 
+def _decode_content_encoding(body: bytes, content_encoding: str | None, max_bytes: int) -> bytes:
+    """Decode an OTLP/HTTP request body, with gzip support bounded by ``max_bytes``."""
+    encodings = [part.strip().lower() for part in (content_encoding or "").split(",") if part.strip()]
+    if not encodings or encodings == ["identity"]:
+        if len(body) > max_bytes:
+            raise OtlpParseError(f"OTLP request body exceeds {max_bytes} bytes")
+        return body
+    if encodings != ["gzip"]:
+        raise OtlpParseError(f"unsupported content encoding {content_encoding!r}; use gzip or identity")
+    try:
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        # max_length caps memory even if the payload is a decompression bomb.
+        decoded = decompressor.decompress(body, max_bytes + 1)
+        if len(decoded) > max_bytes or decompressor.unconsumed_tail:
+            raise OtlpParseError(f"decompressed OTLP request exceeds {max_bytes} bytes")
+        if not decompressor.eof:
+            raise OtlpParseError("invalid gzip OTLP payload: truncated stream")
+        decoded += decompressor.flush()
+    except zlib.error as exc:
+        raise OtlpParseError(f"invalid gzip OTLP payload: {exc}") from exc
+    if len(decoded) > max_bytes:
+        raise OtlpParseError(f"decompressed OTLP request exceeds {max_bytes} bytes")
+    return decoded
+
+
 def parse_otlp_request(
-    body: bytes, content_type: str | None = None, policy: RedactionPolicy | None = None
+    body: bytes,
+    content_type: str | None = None,
+    policy: RedactionPolicy | None = None,
+    *,
+    content_encoding: str | None = None,
+    max_bytes: int = MAX_OTLP_BODY_BYTES,
 ) -> list[SpanRecord]:
-    """Decode an OTLP/HTTP ExportTraceServiceRequest body into span records."""
+    """Decode an OTLP/HTTP ExportTraceServiceRequest body into span records.
+
+    ``Content-Encoding: gzip`` is supported (the OpenTelemetry Collector's OTLP/HTTP
+    exporter uses it by default) and decoded output is capped at ``max_bytes``.
+    """
     policy = policy or RedactionPolicy()
+    body = _decode_content_encoding(body, content_encoding, max_bytes)
     ctype = (content_type or "").split(";")[0].strip().lower()
     if ctype == "application/json" or (not ctype and body.lstrip()[:1] in (b"{", b"[")):
         request = _parse_json(body)

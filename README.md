@@ -201,10 +201,13 @@ current-window synthetic observation and runs allocation.
 docker compose up --build
 ```
 
-> **Not executed locally.** The Docker daemon was not running on the build machine, so the
-> container files were statically reviewed and verified only by the feeder/demo service run
-> as local processes. CI is configured to run `docker build` and `docker compose config`.
-> Details and caveats are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+The stack was executed on 2026-12-29 with Docker Desktop: `docker build -t tracecarbon:ci .`
+succeeded, a Trivy scan of the image reported zero fixable CRITICAL/HIGH vulnerabilities,
+and `demo-measurements` exited 0 after 4 traces traversed the OpenTelemetry Collector into
+TraceCarbon and one allocation run completed. The Collector exports gzip-compressed OTLP/HTTP,
+which TraceCarbon accepts (`Content-Encoding: gzip`); decoded body size is capped by
+`TRACECARBON_MAX_OTLP_BYTES`. Results, caveats and remaining gaps are in
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ## API
 
@@ -220,7 +223,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 145 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 149 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -265,9 +268,10 @@ and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** execute the Docker build and Compose stack on a real daemon; run the CI
-  workflow (including the Trivy image scan) on a pushed repository; add a Scaphandre
-  Prometheus adapter and a Kepler HTTP snapshot fetcher; broaden browser checks.
+* **Now (v0.1.x):** push to GitHub and run the CI workflow (including the Trivy image scan)
+  there; add a Scaphandre Prometheus adapter and a Kepler HTTP snapshot fetcher; broaden
+  browser checks; emit an SCI report from the Compose feeder so the full UI can be
+  exercised on the bare Compose database.
 * **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
   same conservation checks; per-service multi-window allocation summaries; optional
   token/auth for the API; CSV export of observations and allocations; operator retention

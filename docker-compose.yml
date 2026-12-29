@@ -43,8 +43,9 @@ services:
     environment:
       # OTLP/HTTP to the Collector; the SDK appends /v1/traces.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
-      # Matches the container scope used by the synthetic example snapshots.
-      DEMO_CONTAINER_ID: ctr-storefront-01
+      # Dedicated to the live demo service; the static example snapshots are imported
+      # under this same container scope so identity and target fields stay consistent.
+      DEMO_CONTAINER_ID: ctr-checkout-demo
       DEMO_HOST_NAME: demo-host
       OTEL_BSP_SCHEDULE_DELAY: "1000"
     ports:
@@ -59,7 +60,7 @@ services:
     environment:
       TRACECARBON_URL: http://tracecarbon:8420
       DEMO_SERVICE_URL: http://demo-service:8099
-      DEMO_CONTAINER_ID: ctr-storefront-01
+      DEMO_CONTAINER_ID: ctr-checkout-demo
       DEMO_HOST_NAME: demo-host
       EXAMPLES_DIR: /examples
     volumes:

@@ -11,9 +11,12 @@ Rules
    container-scoped span through the shared host, but it is reported as a coarse match.
 4. A container-scoped observation never matches a span that cannot be confirmed to be
    in that container.
-5. If the strongest matching basis yields two overlapping observations from the same
-   source and measurement type, the span is reported as ``ambiguous`` rather than
-   silently picking one.
+5. If the strongest matching basis yields observations with conflicting target
+   declarations (different target identity), or two overlapping observations from the
+   same source and measurement type, the span is reported as ``ambiguous`` rather than
+   silently picking one. Target conflicts are refused even when the observations do not
+   overlap in time: a container whose observations disagree about their scope needs
+   cleaning up before energy can be attributed to it.
 """
 
 from __future__ import annotations

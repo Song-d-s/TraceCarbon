@@ -1,8 +1,13 @@
 # OpenTelemetry Collector configuration for the TraceCarbon Compose demo.
 #
 # Receives OTLP from the instrumented demo service (gRPC 4317 / HTTP 4318) and forwards
-# traces to TraceCarbon's OTLP/HTTP receiver. The otlphttp exporter appends /v1/traces to
-# the endpoint, so "http://tracecarbon:8420" becomes "http://tracecarbon:8420/v1/traces".
+# traces to TraceCarbon's OTLP/HTTP receiver. The otlp_http exporter appends /v1/traces
+# to the endpoint, so "http://tracecarbon:8420" becomes
+# "http://tracecarbon:8420/v1/traces". It gzip-compresses requests by default, which is
+# why TraceCarbon accepts Content-Encoding: gzip.
+#
+# Batching is configured on the exporter (sending_queue.batch), the replacement for the
+# deprecated batch processor in Collector 0.167.0.
 receivers:
   otlp:
     protocols:
@@ -11,17 +16,16 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
-processors:
-  batch: {}
-
 exporters:
-  otlphttp/tracecarbon:
+  otlp_http/tracecarbon:
     endpoint: http://tracecarbon:8420
     timeout: 5s
+    sending_queue:
+      batch:
+        enabled: true
 
 service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [otlphttp/tracecarbon]
+      exporters: [otlp_http/tracecarbon]

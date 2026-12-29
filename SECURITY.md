@@ -25,7 +25,9 @@ file-import endpoint accept untrusted input by nature and are written defensivel
   use explicit inputs; no grid API is called and no measured or estimated value is fetched
   automatically.
 * **Bounded inputs.** Imported files are capped by `TRACECARBON_MAX_IMPORT_BYTES` (default
-  25 MB) in both the API and the CLI. API list endpoints cap `limit` (1–200).
+  25 MB) in both the API and the CLI. OTLP request bodies at `POST /v1/traces` are capped
+  by `TRACECARBON_MAX_OTLP_BYTES` (default 25 MiB, applied to both the raw body and the
+  gzip-decoded payload). API list endpoints cap `limit` (1–200).
 * **Parameterised SQL.** All database access uses bound parameters; dynamic column names
   come from fixed allow-lists in code.
 * **Browser hardening.** Responses set `X-Content-Type-Options: nosniff`,

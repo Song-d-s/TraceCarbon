@@ -51,5 +51,27 @@ All notable changes to TraceCarbon are documented here. The format follows
 * Security documentation for data retention/deletion, redaction configuration and
   least-privilege permissions for measurement agents.
 * Integration / measurement-source issue template; CI format gate (`ruff format --check`)
-  and a Trivy container image scan for fixable HIGH/CRITICAL vulnerabilities (configured;
-  the Docker job has not yet run on GitHub).
+  and a Trivy container image scan for fixable HIGH/CRITICAL vulnerabilities.
+* OTLP/HTTP receiver accepts `Content-Encoding: gzip` (the OpenTelemetry Collector's
+  default export encoding) with bounded decompression. New `TRACECARBON_MAX_OTLP_BYTES`
+  setting (default 25 MiB) caps both the raw and decoded request body; unsupported
+  encodings return 400, oversized bodies 413, corrupt gzip 400.
+* Correlation docs and tests spell out that observations sharing the strongest matching
+  basis but declaring different targets are `ambiguous` even when their time windows do
+  not overlap.
+
+### Changed
+
+* Compose demo uses its own container ID (`ctr-checkout-demo`) for `demo-service` and the
+  feeder's live observation target, so live spans no longer conflict with the bundled
+  `storefront` fixture on `ctr-storefront-01`.
+* `deploy/otel/collector.yaml` uses the `otlp_http` exporter with exporter-level batching
+  (`sending_queue.batch`) instead of the deprecated `otlphttp` alias and `batch` processor.
+
+### Verified
+
+* Docker image build (`docker build -t tracecarbon:ci .`), Trivy image scan (0 fixable
+  CRITICAL/HIGH findings), full `docker compose up` with the real collector forwarding
+  gzip OTLP (4 traces / 20 spans / 20 allocations), Python suite (149 tests, 95.05 %
+  coverage), ruff, mypy, pip-audit, Vitest and the seeded-database UI e2e run. GitHub
+  Actions themselves have not yet run because the repository has no remote.

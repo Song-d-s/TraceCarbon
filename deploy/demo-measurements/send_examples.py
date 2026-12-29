@@ -15,7 +15,9 @@ Everything this script posts is **synthetic**. It is not a meter and reads no ha
 Only the Python standard library is used. Environment:
     TRACECARBON_URL    default http://127.0.0.1:8420
     DEMO_SERVICE_URL   default http://127.0.0.1:8099
-    DEMO_CONTAINER_ID  default ctr-storefront-01 (must match the demo-service container)
+    DEMO_CONTAINER_ID  default ctr-storefront-01 (must match the demo-service container;
+                       Compose sets ctr-checkout-demo so the generic-json fixtures on
+                       ctr-storefront-01 keep a separate, non-conflicting scope)
     DEMO_HOST_NAME     default demo-host
     EXAMPLES_DIR       default <repo>/examples (or /examples in the container)
 """
@@ -169,9 +171,11 @@ def _live_observation_payload(first_start: datetime, last_end: datetime) -> dict
     live_end = last_end + timedelta(milliseconds=250)
     gap_start = live_end + timedelta(seconds=1)
     gap_end = gap_start + timedelta(seconds=60)
+    # Exactly the target the static example snapshots above are imported with. If these
+    # differ, the correlation rules (correctly) treat the container as having conflicting
+    # targets and refuse to attribute the live spans.
     target = {
         "container_id": DEMO_CONTAINER_ID,
-        "container_name": "storefront",
         "host_name": DEMO_HOST_NAME,
         "service_name": EXAMPLE_SERVICE,
     }

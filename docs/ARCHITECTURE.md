@@ -62,9 +62,13 @@ live in pure modules.
 ## Data flow
 
 1. **Trace ingest.** An OTel SDK or Collector sends `ExportTraceServiceRequest` to
-   `POST /v1/traces`. The body is parsed by `otlp.parse_otlp_request`, redacted according
-   to `RedactionPolicy`, mapped to `SpanRecord` and inserted (`INSERT OR IGNORE` on
-   `span_id`, so duplicate delivery is idempotent).
+   `POST /v1/traces`. The body may be protobuf or JSON and may use
+   `Content-Encoding: gzip` (the Collector's default export encoding); gzip is decoded
+   under the `TRACECARBON_MAX_OTLP_BYTES` cap (default 25 MiB, compressed and decoded) and
+   unsupported encodings are rejected with 400. The body is parsed by
+   `otlp.parse_otlp_request`, redacted according to `RedactionPolicy`, mapped to
+   `SpanRecord` and inserted (`INSERT OR IGNORE` on `span_id`, so duplicate delivery is
+   idempotent).
 2. **Measurement import.** A snapshot is posted to `POST /api/v1/import` (or read by the
    CLI). The selected adapter validates and normalises rows into
    `MeasurementObservation`s. The deterministic `observation_id` makes re-import
@@ -106,7 +110,7 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 | GET | `/api/v1/sci/reports/{report_id}` | One report with steps, warnings, hash and disclaimer |
 | GET | `/api/v1/sci/reports/{report_id}/export` | `?format=markdown` or `?format=json` attachment |
 | POST | `/api/v1/import` | Multipart measurement snapshot import with identity fields |
-| POST | `/v1/traces` | OTLP/HTTP trace receiver (protobuf or JSON) |
+| POST | `/v1/traces` | OTLP/HTTP trace receiver (protobuf or JSON; optional gzip `Content-Encoding`, bounded by `TRACECARBON_MAX_OTLP_BYTES`) |
 
 **Conventions**
 
@@ -114,7 +118,8 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
   `offset`.
 * Time filters: ISO-8601 `start` and `end`; naive timestamps are treated as UTC.
 * Errors: FastAPI `{"detail": ...}`; `404` for missing resources, `422` for schema or
-  semantic validation failures, `413` for oversized imports, `400` for malformed OTLP.
+  semantic validation failures, `413` for oversized imports or OTLP bodies, `400` for
+  malformed OTLP, bad gzip or unsupported content encodings.
 * Computed responses state their nature in `note`, `policy_note` or `allocated_note`.
 
 ## Storage

@@ -7,7 +7,7 @@
 | Python | 3.11.9 | `requires-python >= 3.11`; 3.12 is in CI |
 | Node.js / npm | 26.13.0 / 12.2.2 locally; CI uses Node 22 | Needed only to build/test `apps/web` |
 | Git | any recent | Repository is not initialised by the build scripts |
-| Docker (optional) | CLI present, daemon may not be running | Needed only for container build/Compose |
+| Docker (optional) | CLI 29.9.3 / Compose v5.7.0 with Docker Desktop running | Needed only for container build/Compose; the 2026-12-29 verification pass ran both |
 | Browser (optional) | Edge/Chrome installed | Used by Playwright UI checks |
 
 No live hardware, no grid API and no network access are required for the test suite.
@@ -84,6 +84,7 @@ controls, checks the synthetic banner and saves screenshots to `docs/screenshots
 | `TRACECARBON_REDACT_PATTERNS` | unset | Comma-separated literal, case-insensitive key substrings to drop from span and resource attributes (escaped, never treated as regex). Applied in addition to built-in patterns. |
 | `TRACECARBON_EXTRA_SPAN_ATTRIBUTES` | unset | Comma-separated extra span attribute keys to keep beyond the built-in allow-list (lower-cased). Resource attributes are not extended. |
 | `TRACECARBON_MAX_IMPORT_BYTES` | `26214400` (25 MiB) | Maximum measurement snapshot size accepted by the API and the CLI `import` command |
+| `TRACECARBON_MAX_OTLP_BYTES` | `26214400` (25 MiB) | Maximum decoded OTLP request body accepted at `POST /v1/traces`; gzip `Content-Encoding` is decompressed with this bound (compressed and decoded bodies over the cap are rejected with 413/400, bad gzip with 400) |
 
 An `.env.example` documents these values; nothing loads `.env` automatically except your
 shell or process manager.
@@ -92,7 +93,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (145 tests at the v0.1.0 build)
+tests/                                  pytest suite (149 tests as of the 2026-12-29 pass)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config
@@ -121,17 +122,37 @@ bundle, and creates a draft GitHub release with generated notes and `CHANGELOG.m
 
 ## Docker and Compose
 
-Docker was **not running** on the machine where the initial version was built, so the
-image and Compose stack were reviewed statically and are validated first in CI. If you
-have Docker running:
+The image and Compose stack were executed on Docker Desktop on 2026-12-29:
 
 ```powershell
+docker build -t tracecarbon:ci .
+docker compose config --quiet
 docker compose up --build
 ```
 
-That starts the OTel Collector, TraceCarbon, the instrumented demo service and a small
-synthetic measurement exporter that posts fixture snapshots via the API. Details are in
-[EXAMPLES.md](EXAMPLES.md).
+`docker build` produces a 211 MB image based on `python:3.12-slim` with the built web UI;
+the runtime stage runs as uid 10001. If you have Trivy installed, the CI-equivalent scan is:
+
+```powershell
+trivy image --exit-code 1 --ignore-unfixed --vuln-type os,library `
+  --severity CRITICAL,HIGH tracecarbon:ci
+```
+
+The Compose stack starts the OTel Collector (4317/4318), TraceCarbon (8420), the
+instrumented demo service (8099) and a one-shot synthetic measurement exporter that posts
+fixture snapshots via the API. The feeder's `demo-service` uses container ID
+`ctr-checkout-demo` (see `DEMO_CONTAINER_ID` in `docker-compose.yml`), deliberately
+separate from the bundled `storefront` fixture's `ctr-storefront-01`, so live traces and
+static examples never declare conflicting targets under one container ID. The Collector
+exports OTLP/HTTP with gzip by default; TraceCarbon decodes `Content-Encoding: gzip` and
+bounds the decoded body with `TRACECARBON_MAX_OTLP_BYTES`. `deploy/otel/collector.yaml`
+uses the `otlp_http` exporter with exporter-level batching (`sending_queue.batch`), the
+replacement for the deprecated `batch` processor in Collector 0.167.0.
+
+After `docker compose up -d`, the feeder exits 0 and the stack is ready; tear it down with
+`docker compose down -v` (removes the SQLite volume). The e2e UI script expects a seeded
+database and will stop at the SCI page on the bare Compose database, which has no SCI
+reports. Details are in [EXAMPLES.md](EXAMPLES.md) and [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Adding features
 

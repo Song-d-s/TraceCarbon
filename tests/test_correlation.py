@@ -115,6 +115,28 @@ def test_correlate_span_ambiguous_when_overlapping_same_source_observations(make
     assert "double count" in result.reason
 
 
+def test_correlate_span_ambiguous_when_top_basis_targets_conflict(make_span, make_observation, t0):
+    # Two observations agree on the strongest basis (container id) but declare different
+    # targets (here a different service name), even though their windows do not overlap.
+    a = make_observation(
+        start=t0,
+        end=t0 + timedelta(seconds=60),
+        target=ResourceIdentity(container_id="c1", host_name="h1", service_name="svc"),
+    )
+    b = make_observation(
+        start=t0 + timedelta(hours=2),
+        end=t0 + timedelta(hours=2, seconds=60),
+        target=ResourceIdentity(container_id="c1", host_name="h1", service_name="other"),
+    )
+    span = make_span(start=t0 + timedelta(seconds=10), end=t0 + timedelta(seconds=12))
+    result = correlate_span(span, [a, b])
+    assert result.status == CorrelationStatus.ambiguous
+    assert result.basis == CorrelationBasis.container_id
+    assert set(result.candidate_observation_ids) == {a.observation_id, b.observation_id}
+    assert "different targets" in result.reason
+    assert "refusing to pick one silently" in result.reason
+
+
 def test_correlate_span_allows_non_overlapping_consecutive_observations(make_span, make_observation, t0):
     a = make_observation(start=t0, end=t0 + timedelta(seconds=60))
     b = make_observation(start=t0 + timedelta(seconds=60), end=t0 + timedelta(seconds=120))
