@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from datetime import UTC, timedelta, timezone, tzinfo
 from typing import Any
 
 from ..schemas import ResourceIdentity
@@ -10,6 +12,30 @@ from ..schemas import ResourceIdentity
 
 class AdapterError(ValueError):
     """The imported content was not valid for the selected adapter."""
+
+
+_OFFSET_RE = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
+
+
+def parse_utc_offset(value: str) -> timezone:
+    """Parse a UTC offset such as ``+05:30``, ``-0700`` or ``Z`` into a fixed timezone.
+
+    Used only for source timestamps that carry no offset of their own (for example
+    CodeCarbon writes ``datetime.now()`` as local wall-clock time). Raises
+    :class:`AdapterError` for anything outside -14:00..+14:00 or malformed.
+    """
+    text = value.strip()
+    if text.upper() in ("Z", "UTC"):
+        return UTC
+    match = _OFFSET_RE.match(text)
+    if not match:
+        raise AdapterError(f"invalid utc_offset {value!r}; expected Z or ±HH:MM (for example +05:30)")
+    sign = 1 if match.group(1) == "+" else -1
+    hours = int(match.group(2))
+    minutes = int(match.group(3))
+    if hours > 14 or minutes > 59 or (hours == 14 and minutes != 0):
+        raise AdapterError(f"utc_offset {value!r} is outside the valid range -14:00..+14:00")
+    return timezone(sign * timedelta(hours=hours, minutes=minutes))
 
 
 @dataclass
@@ -28,8 +54,19 @@ class ImportOptions:
     source_file: str | None = None
     metric: str | None = None
     zone: str | None = "package"
+    # Timezone assumed for timezone-less timestamps in the source (Z or ±HH:MM).
+    # None keeps the historical behaviour of treating naive timestamps as UTC.
+    utc_offset: str | None = None
     # Extra provenance merged into the adapter's raw_reference.extra by adapters that support it.
     raw_extra: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.utc_offset is not None:
+            parse_utc_offset(self.utc_offset)
+
+    def source_tz(self) -> tzinfo:
+        """Timezone to apply to timezone-less source timestamps (UTC when unset)."""
+        return parse_utc_offset(self.utc_offset) if self.utc_offset is not None else UTC
 
     def target(self, **extra: object) -> ResourceIdentity:
         data: dict[str, object] = {

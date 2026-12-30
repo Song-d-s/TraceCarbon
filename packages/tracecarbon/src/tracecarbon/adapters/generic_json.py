@@ -9,7 +9,7 @@ evidence is derived by the schema, exactly like the built-in adapters.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 
 from ..schemas import (
     EvidenceClass,
@@ -42,6 +42,7 @@ INFO = register(
         limitations=[
             "Garbage in, garbage out: TraceCarbon cannot verify how the exporter produced a value.",
             "The importer's own identity is never inferred; target identity must be in the JSON or supplied by flags.",
+            "Timestamps without an offset are read as UTC unless --utc-offset / utc_offset is given.",
         ],
         required_permissions=["File read access only."],
         sample_command="tracecarbon import generic-json observations.json",
@@ -62,6 +63,7 @@ def parse_generic_json(text: str, options: ImportOptions) -> list[MeasurementObs
     if not isinstance(data, list) or not data:
         raise AdapterError("expected a non-empty JSON array of observations (or {observations: [...]})")
 
+    tz = options.source_tz()
     observations: list[MeasurementObservation] = []
     for index, item in enumerate(data):
         if not isinstance(item, dict):
@@ -78,9 +80,9 @@ def parse_generic_json(text: str, options: ImportOptions) -> list[MeasurementObs
             direct = bool(item.get("direct_measurement", False))
             evidence_raw = item.get("evidence_class")
             evidence = EvidenceClass(evidence_raw) if evidence_raw else None
-            period_start = _dt(item["period_start"], "period_start", index)
-            period_end = _dt(item["period_end"], "period_end", index)
-            sampled_at = _dt(item["sampled_at"], "sampled_at", index) if item.get("sampled_at") else None
+            period_start = _dt(item["period_start"], "period_start", index, tz)
+            period_end = _dt(item["period_end"], "period_end", index, tz)
+            sampled_at = _dt(item["sampled_at"], "sampled_at", index, tz) if item.get("sampled_at") else None
             quality_in = item.get("quality") or {}
             quality = QualityAssessment(
                 grade=QualityGrade(quality_in.get("grade", "unknown")),
@@ -119,7 +121,7 @@ def parse_generic_json(text: str, options: ImportOptions) -> list[MeasurementObs
     return observations
 
 
-def _dt(value: object, field_name: str, index: int) -> datetime:
+def _dt(value: object, field_name: str, index: int, tz: tzinfo) -> datetime:
     if not isinstance(value, str):
         raise AdapterError(f"item {index}: {field_name} must be an ISO-8601 string")
     try:
@@ -127,5 +129,5 @@ def _dt(value: object, field_name: str, index: int) -> datetime:
     except ValueError as exc:
         raise AdapterError(f"item {index}: invalid {field_name} {value!r}") from exc
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
+        dt = dt.replace(tzinfo=tz)
     return dt.astimezone(UTC)

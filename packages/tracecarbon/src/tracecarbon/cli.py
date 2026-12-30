@@ -124,6 +124,7 @@ def cmd_import(args: argparse.Namespace) -> int:
             source_file=filename,
             metric=args.metric,
             zone=args.zone if args.zone is not None else "package",
+            utc_offset=args.utc_offset,
         )
         result = import_text(db, args.adapter, text, options=options)
     except AdapterError as exc:
@@ -417,6 +418,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_import.add_argument("--zone", help="Kepler zone label to import (default package)")
+    p_import.add_argument(
+        "--utc-offset",
+        help=(
+            "UTC offset assumed for timezone-less timestamps in the source, e.g. +05:30 or Z "
+            "(default: treat naive timestamps as UTC). Applies to CodeCarbon, PowerJoular ISO "
+            "and generic JSON timestamps; does not change timestamps that carry an offset"
+        ),
+    )
     p_import.add_argument("--preview", action="store_true", help="include the first imported observations")
     p_import.set_defaults(func=cmd_import)
 

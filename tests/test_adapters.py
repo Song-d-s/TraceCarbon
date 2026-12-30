@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -209,6 +210,43 @@ def test_powerjoular_flags_sampling_gaps():
     assert gap.duration_seconds() == pytest.approx(99.0)
     assert any("sampling gap" in w for w in gap.quality.warnings)
     assert not any("sampling gap" in w for w in obs[0].quality.warnings)
+
+
+def test_powerjoular_process_file_skips_unreadable_sentinel_intervals():
+    # Shape observed from PowerJoular 2.0.0 on Windows when the monitored process exits:
+    # both value columns become -1.0000 for every later second.
+    text = (
+        "Timestamp,CPU Usage,CPU Power\n"
+        "1798541093,0.50,9.80\n"
+        "1798541094,0.60,10.10\n"
+        "1798541095,-1.0000,-1.0000\n"
+        "1798541096,-1.0000,-1.0000\n"
+        "1798541097,-1.0000,-1.0000\n"
+    )
+    obs = powerjoular.parse_powerjoular(text, OPTS)
+    assert len(obs) == 1
+    assert obs[0].value == pytest.approx(9.80)
+    assert obs[0].period_start.timestamp() == pytest.approx(1798541093)
+    assert obs[0].period_end.timestamp() == pytest.approx(1798541094)
+    warnings = obs[0].quality.warnings
+    assert any("skipped 3 interval(s)" in w and "-1.0000" in w for w in warnings)
+
+
+def test_powerjoular_process_file_with_only_sentinels_is_refused():
+    text = (
+        "Timestamp,CPU Usage,CPU Power\n"
+        "1798541093,-1.0000,-1.0000\n"
+        "1798541094,-1.0000,-1.0000\n"
+        "1798541095,-1.0000,-1.0000\n"
+    )
+    with pytest.raises(AdapterError, match="no readable intervals"):
+        powerjoular.parse_powerjoular(text, OPTS)
+
+
+def test_powerjoular_process_file_rejects_other_negative_power():
+    text = "Timestamp,CPU Usage,CPU Power\n0,0.5,-2.0\n1,0.5,1.0\n"
+    with pytest.raises(AdapterError, match="negative"):
+        powerjoular.parse_powerjoular(text, OPTS)
 
 
 def test_powerjoular_errors():
@@ -608,6 +646,85 @@ def test_generic_json_validation_errors():
         generic_json.parse_generic_json(json.dumps([{**base, "unit": "furlong"}]), OPTS)
     with pytest.raises(AdapterError, match="invalid period_end"):
         generic_json.parse_generic_json(json.dumps([{**base, "period_end": "soon"}]), OPTS)
+
+
+# ---------------------------------------------------------------------------
+# source UTC offset for timezone-less timestamps
+# ---------------------------------------------------------------------------
+
+
+def test_utc_offset_validation():
+    with pytest.raises(AdapterError, match="invalid utc_offset"):
+        ImportOptions(utc_offset="IST")
+    with pytest.raises(AdapterError, match="invalid utc_offset"):
+        ImportOptions(utc_offset="+5:30")
+    with pytest.raises(AdapterError, match="outside the valid range"):
+        ImportOptions(utc_offset="+15:00")
+    with pytest.raises(AdapterError, match="outside the valid range"):
+        ImportOptions(utc_offset="+14:30")
+    assert ImportOptions(utc_offset="Z").source_tz().utcoffset(None) == timedelta(0)
+    assert ImportOptions(utc_offset="-0700").source_tz().utcoffset(None) == timedelta(hours=-7)
+    assert ImportOptions(utc_offset="+05:30").source_tz().utcoffset(None) == timedelta(hours=5, minutes=30)
+    assert ImportOptions().source_tz().utcoffset(None) == timedelta(0)
+
+
+def test_utc_offset_aligns_naive_codecarbon_rows():
+    # Same shape as a real CodeCarbon 3.3.3 row written on an IST (UTC+05:30) host:
+    # CodeCarbon writes local wall-clock time without an offset.
+    csv_text = (
+        "timestamp,project_name,run_id,duration,energy_consumed,tracking_mode,codecarbon_version\n"
+        "2026-12-29T16:12:02,p,run-real,3.4366338,1.0375678055822125e-05,process,3.3.3\n"
+    )
+    as_utc = codecarbon.parse_codecarbon(csv_text, OPTS)
+    assert as_utc[0].period_end.isoformat() == "2026-12-29T16:12:02+00:00"
+    shifted = codecarbon.parse_codecarbon(csv_text, ImportOptions(host_name="h", utc_offset="+05:30"))
+    assert shifted[0].period_end.isoformat() == "2026-12-29T10:42:02+00:00"
+    assert shifted[0].duration_seconds() == pytest.approx(3.4366338)
+    assert shifted[0].value == pytest.approx(1.0375678055822125e-05)
+    assert any("utc-offset" in lim for lim in shifted[0].quality.limitations)
+    # A timestamp that already carries an offset is never rewritten by utc_offset.
+    explicit = "timestamp,duration,energy_consumed\n2026-12-29T16:12:02+05:30,10,0.001\n"
+    obs = codecarbon.parse_codecarbon(explicit, ImportOptions(host_name="h", utc_offset="-08:00"))
+    assert obs[0].period_end.isoformat() == "2026-12-29T10:42:02+00:00"
+
+
+def test_utc_offset_applies_to_naive_powerjoular_iso_timestamps_only():
+    text = (
+        "Timestamp,CPU Usage,Total Power,CPU Power,GPU Power\n"
+        "2026-12-29T16:00:00,12.5,45.2,30.1,5.0\n"
+        "2026-12-29T16:00:01,20.0,48.0,33.0,5.0\n"
+    )
+    shifted = powerjoular.parse_powerjoular(text, ImportOptions(host_name="h", utc_offset="+05:30"))
+    assert shifted[0].period_start.isoformat() == "2026-12-29T10:30:00+00:00"
+    assert shifted[0].period_end.isoformat() == "2026-12-29T10:30:01+00:00"
+    # Numeric epoch seconds, which PowerJoular 2.0.0 actually writes, are timezone-independent.
+    numeric = (
+        "Timestamp,CPU Usage,Total Power,CPU Power,GPU Power\n"
+        "1798540999,0.6077,13.1952,13.1952,0.0000\n"
+        "1798541000,0.7637,13.7209,13.7209,0.0000\n"
+    )
+    plain = powerjoular.parse_powerjoular(numeric, OPTS)
+    offset = powerjoular.parse_powerjoular(numeric, ImportOptions(host_name="h", utc_offset="+05:30"))
+    assert plain[0].period_start == offset[0].period_start
+    assert plain[0].period_start.timestamp() == pytest.approx(1798540999)
+
+
+def test_utc_offset_applies_to_naive_generic_json_timestamps():
+    payload = [
+        {
+            "source": "demo",
+            "measurement_type": "energy",
+            "value": 100,
+            "unit": "J",
+            "period_start": "2026-12-29T16:00:00",
+            "period_end": "2026-12-29T16:01:00",
+            "method": "measured_hardware_counter",
+            "target": {"host_name": "h1"},
+        }
+    ]
+    obs = generic_json.parse_generic_json(json.dumps(payload), ImportOptions(utc_offset="+05:30"))
+    assert obs[0].period_start.isoformat() == "2026-12-29T10:30:00+00:00"
+    assert obs[0].period_end.isoformat() == "2026-12-29T10:31:00+00:00"
 
 
 # ---------------------------------------------------------------------------

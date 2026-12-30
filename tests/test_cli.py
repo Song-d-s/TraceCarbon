@@ -145,6 +145,34 @@ def test_import_command_errors(tmp_path, capsys):
     assert code == 2 and "unknown or non-import adapter" in err
 
 
+def test_import_utc_offset_option(tmp_path, capsys):
+    path = tmp_path / "emissions.csv"
+    path.write_text(
+        "timestamp,duration,energy_consumed\n2026-12-29T16:12:02,3.4366338,1.0375678055822125e-05\n",
+        encoding="utf-8",
+    )
+    db = str(tmp_path / "offset.db")
+    code, out, _ = run_cli(
+        capsys,
+        "import",
+        "codecarbon-csv",
+        str(path),
+        "--db",
+        db,
+        "--host",
+        "h",
+        "--utc-offset",
+        "+05:30",
+        "--preview",
+    )
+    assert code == 0
+    assert json.loads(out)["preview"][0]["period_end"] == "2026-12-29T10:42:02+00:00"
+    code, _, err = run_cli(
+        capsys, "import", "codecarbon-csv", str(path), "--db", db, "--host", "h", "--utc-offset", "IST"
+    )
+    assert code == 2 and "invalid utc_offset" in err
+
+
 def test_import_from_stdin(tmp_path, capsys, monkeypatch):
     db = str(tmp_path / "stdin.db")
     monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(CODECARBON))

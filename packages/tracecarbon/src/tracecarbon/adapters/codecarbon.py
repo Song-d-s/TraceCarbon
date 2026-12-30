@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 from ..schemas import (
     EvidenceClass,
@@ -67,17 +67,20 @@ _LIMITATIONS = [
     "Any PUE configured in CodeCarbon is already included in the reported energy.",
     "Host/container identity is supplied by the importer because the CSV row does not contain it.",
     "For live output files, rows with the same run_id are running totals; only the final row per run is complete.",
+    "CodeCarbon writes the timestamp as local wall-clock time without an offset (datetime.now() in v3.3.3). "
+    "Naive timestamps are read as UTC unless --utc-offset / utc_offset names the producing host's offset, "
+    "so on a non-UTC host pass that offset to align the window with traces.",
 ]
 
 
-def _parse_timestamp(value: str) -> datetime:
+def _parse_timestamp(value: str, tz: tzinfo) -> datetime:
     text = value.strip().replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(text)
     except ValueError as exc:
         raise AdapterError(f"unrecognised timestamp {value!r} (expected ISO-8601)") from exc
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
+        dt = dt.replace(tzinfo=tz)
     return dt.astimezone(UTC)
 
 
@@ -100,6 +103,7 @@ def parse_codecarbon(text: str, options: ImportOptions) -> list[MeasurementObser
     if not has_energy_consumed and not component_columns:
         raise AdapterError("CodeCarbon CSV has neither 'energy_consumed' nor cpu/gpu/ram_energy columns")
 
+    tz = options.source_tz()
     observations: list[MeasurementObservation] = []
     for row in reader:
         line = reader.line_num
@@ -111,7 +115,7 @@ def parse_codecarbon(text: str, options: ImportOptions) -> list[MeasurementObser
         else:
             energy_columns = list(component_columns)
         try:
-            end = _parse_timestamp(row["timestamp"] or "")
+            end = _parse_timestamp(row["timestamp"] or "", tz)
             duration = float(row["duration"])
             energy_kwh = sum(float(row[c]) for c in energy_columns if (row.get(c) or "").strip() != "")
         except (ValueError, TypeError) as exc:

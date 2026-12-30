@@ -506,6 +506,16 @@ def _import(client, adapter: str, content: str | bytes, filename: str = "snapsho
     )
 
 
+def test_import_utc_offset_form_field(client):
+    csv_text = "timestamp,duration,energy_consumed\n2026-12-29T16:12:02,10,0.001\n"
+    ok = _import(client, "codecarbon-csv", csv_text, "emissions.csv", host="h", utc_offset="+05:30")
+    assert ok.status_code == 200
+    assert ok.json()["preview"][0]["period_end"] == "2026-12-29T10:42:02+00:00"
+    bad = _import(client, "codecarbon-csv", csv_text, "emissions.csv", host="h", utc_offset="IST")
+    assert bad.status_code == 422
+    assert "utc_offset" in bad.json()["detail"]
+
+
 def test_import_codecarbon_is_idempotent(client):
     first = _import(
         client,

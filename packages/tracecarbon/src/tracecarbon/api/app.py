@@ -515,6 +515,10 @@ def create_app(
         metric: Annotated[str | None, Form()] = None,
         zone: Annotated[str | None, Form()] = None,
         source_version: Annotated[str | None, Form()] = None,
+        utc_offset: Annotated[
+            str | None,
+            Form(description="UTC offset for timezone-less source timestamps, e.g. +05:30; default UTC"),
+        ] = None,
     ) -> dict[str, Any]:
         raw = await file.read(MAX_IMPORT_BYTES + 1)
         if len(raw) > MAX_IMPORT_BYTES:
@@ -523,23 +527,24 @@ def create_app(
             text = raw.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise HTTPException(status_code=422, detail="file must be UTF-8 text") from exc
-        options = make_identity_options(
-            {
-                "host_name": host,
-                "host_id": host_id,
-                "container_id": container_id,
-                "container_name": container_name,
-                "k8s_pod_name": pod,
-                "k8s_namespace": namespace,
-                "service_name": service,
-                "process_pid": process_pid,
-                "metric": metric,
-                "zone": zone if zone is not None else "package",
-                "source_version": source_version,
-                "source_file": file.filename,
-            }
-        )
         try:
+            options = make_identity_options(
+                {
+                    "host_name": host,
+                    "host_id": host_id,
+                    "container_id": container_id,
+                    "container_name": container_name,
+                    "k8s_pod_name": pod,
+                    "k8s_namespace": namespace,
+                    "service_name": service,
+                    "process_pid": process_pid,
+                    "metric": metric,
+                    "zone": zone if zone is not None else "package",
+                    "source_version": source_version,
+                    "source_file": file.filename,
+                    "utc_offset": utc_offset,
+                }
+            )
             result = import_text(db, adapter, text, options=options)
         except AdapterError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
