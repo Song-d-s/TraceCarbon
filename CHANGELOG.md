@@ -8,6 +8,14 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **`utc_offset` import option** (`--utc-offset` on `tracecarbon import`, `utc_offset` form
+  field on `POST /api/v1/import`, `ImportOptions.utc_offset`; `Z`, `±HH:MM` or `±HHMM`,
+  range −14:00..+14:00) for timezone-less timestamps in CodeCarbon, PowerJoular ISO and
+  generic JSON imports. Verified against a real CodeCarbon 3.3.3 row written on a UTC+05:30
+  host: `2026-12-29T16:12:02` imported with `--utc-offset +05:30` becomes the window ending
+  `2026-12-29T10:42:02Z`, matching the run; without the option naive timestamps stay UTC as
+  before. Timestamps that already carry an offset are never rewritten; invalid values fail
+  with API `422` / CLI exit 2 before parsing.
 * **Browser e2e in CI on Chromium and Firefox.** `apps/web/e2e/ui-check.mjs` now accepts
   `TRACECARBON_BROWSERS=chromium,firefox` (or `edge`, `chrome`, or a mix), launches
   Playwright's bundled Chromium/Firefox or a local executable per engine, prefixes
@@ -56,12 +64,26 @@ All notable changes to TraceCarbon are documented here. The format follows
   150 gCO2e → `62.5 gCO2e per synthetic checkout request`), with every input labelled
   synthetic, so the SCI screen and the browser e2e script work on a fresh database.
 
-### Changed
+### Fixed
 
+* **PowerJoular 2.0.0 process CSV sentinel rows.** A real Windows run wrote `-1.0000` in both
+  `CPU Usage` and `CPU Power` for every second after the monitored process could no longer be
+  read, and the adapter refused the whole file as negative power. Process-file `-1.0000`
+  samples are now treated as sentinels: intervals touching them are skipped and counted in a
+  warning, a file whose intervals are all sentinel is refused with an explanatory error, and
+  other negative power values are still rejected.
+* **CodeCarbon 3.3.3 local-time timestamps.** CodeCarbon writes its CSV `timestamp` as local
+  wall-clock time with no offset (`datetime.now()`), so on a UTC+05:30 host a real row was
+  stored 5 h 30 min after the run and could not correlate with traces. The new `utc_offset`
+  option (see Added) lets the importer supply the producing host's offset; documented in the
+  adapter limitations, README and [docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md).
 * Fixed Prometheus label unescaping in the Kepler adapter to decode `\\`, `\"` and `\n` in a
   single pass, so a label value containing a literal backslash followed by `n` round-trips
   correctly instead of turning into a newline (latent bug surfaced by the fetcher rendering
   label values back into text).
+
+### Changed
+
 * `ImportOptions.metric` now defaults to `None` instead of a Kepler metric name. Kepler
   still defaults to `kepler_container_cpu_joules_total` inside its parser; the CLI and API
   pass `--metric` through unchanged so Scaphandre can import all supported metrics present.
@@ -73,6 +95,16 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Real-tool validation, 2026-12-29/30: CodeCarbon 3.3.3 `emissions.csv` from a real tracked
+  run imported as `estimated` (37.352441 J; timestamp fixed with `--utc-offset +05:30`);
+  PowerJoular 2.0.0 official Windows build: system CSV imported 5 measured intervals, and the
+  `-1.0000` process-file sentinel rows observed when the monitored process exited are now
+  skipped; Kepler fetcher ran against a real Prometheus 3.17.0 (`/api/v1/query_range`, 1 s
+  step): 2 series / 12 samples / 10 measured delta observations at 12.39–12.60 J per second
+  against a 12.5 J/s test exporter, `zone="core"` excluded. Scaphandre 1.0.2 and the Kepler
+  exporter could not run on this host (WSL2 kernel lacks powercap/RAPL and BTF) and were not
+  validated live. Local: **229 Python tests passed**, 95.51 % coverage; ruff check/format and
+  mypy clean.
 * Browser e2e (`npm run test:e2e`), local 2026-12-29: passed with
   `TRACECARBON_BROWSERS=chromium,firefox` against a seeded server on port 8422 using
   Playwright Chromium 161.0.8219.4 and Firefox 162.0.1 (44 screenshots), and in the default

@@ -125,7 +125,9 @@ defence in depth — configure redaction in your SDK/Collector too. See
 
 ## Importing measurement sources
 
-Available adapters (all tested with synthetic fixtures):
+Available adapters (all covered by deterministic synthetic-fixture tests; CodeCarbon 3.3.3 and
+PowerJoular 2.0.0 output and the Kepler fetcher against a real Prometheus 3.17.0 were also
+validated on real runs — see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)):
 
 | Adapter id | Input | Evidence | Source tool / licence |
 |---|---|---|---|
@@ -166,6 +168,11 @@ tracecarbon allocate --db data/examples.db
 Imports are idempotent (deterministic observation ids), capped at 25 MiB
 (`TRACECARBON_MAX_IMPORT_BYTES`), and also available through `POST /api/v1/import` or the
 Integrations page. See [docs/EXAMPLES.md](docs/EXAMPLES.md) for every expected result.
+
+Timestamps without an offset (CodeCarbon writes local wall-clock time, e.g.
+`2026-12-29T16:12:02` on an IST host) are read as UTC unless you pass the producing host's
+offset with `--utc-offset +05:30` (API form field `utc_offset`; `Z`, `±HH:MM` or `±HHMM`).
+Timestamps that already carry an offset are never rewritten.
 
 ### Fetching a Kepler snapshot from Prometheus
 
@@ -262,7 +269,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 220 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 229 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -281,7 +288,9 @@ local run still writes the unprefixed `desktop-*`/`mobile-*` screenshots in
 `docs/screenshots/`.
 
 Python tests use deterministic synthetic fixtures only — no live hardware, grid API or
-internet access; the fetcher tests talk to an in-process HTTP stub on `127.0.0.1`. The
+internet access; the fetcher tests talk to an in-process HTTP stub on `127.0.0.1`. (Separate
+manual validation runs against real CodeCarbon, PowerJoular and Prometheus are recorded in
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).) The
 browser check visits all seven routes at desktop and mobile sizes, exercises
 filtering, span selection, allocation, measurement detail and the incomplete/complete SCI
 flow, and fails on console errors or serious/critical axe violations. CI also runs
@@ -312,10 +321,14 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 - The Scaphandre adapter reads timestamped Prometheus text snapshots; Scaphandre's raw
   `/metrics` output has no sample timestamps and is rejected rather than given invented
   windows. Per-process Scaphandre power is recorded as an `estimated` share of host power.
-- The Kepler fetcher is verified against a stub Prometheus endpoint, not a live Kepler +
-  Prometheus deployment. Its fetch routes (`POST /api/v1/fetch/kepler` and
+- The Kepler fetcher is verified against its unit stubs and a real Prometheus 3.17.0 range
+  query, not against a live Kepler exporter (which needs a Linux host with RAPL/powercap
+  and eBPF). Its fetch routes (`POST /api/v1/fetch/kepler` and
   `tracecarbon fetch kepler`) make outbound HTTP requests to operator-supplied URLs and are
   unauthenticated like the rest of the API; restrict them at the network/proxy layer.
+- CodeCarbon 3.3.3 writes CSV timestamps as local wall-clock time with no offset. Pass
+  `--utc-offset` (or `utc_offset` in the API) when the producing host is not on UTC, or the
+  imported window will be shifted and may not correlate with traces.
 - The browser check is verified on Microsoft Edge, Playwright Chromium and Playwright
   Firefox. Safari/WebKit is not exercised by the scripted check.
 

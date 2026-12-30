@@ -1,6 +1,6 @@
 # Project Status
 
-Snapshot date: **2026-12-29**. Version: **0.1.0 (alpha)**. The repository is published at
+Snapshot date: **2026-12-30**. Version: **0.1.0 (alpha)**. The repository is published at
 <https://github.com/gaurav09x/TraceCarbon> (branch `main`, public), with a pre-release at
 <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0>. GitHub Actions CI is green
 on `main` and on pull requests; the release workflow built and published the assets (see
@@ -19,7 +19,7 @@ below are copied from real runs, not projections.
 | Python | 3.11.9 in `E:\TraceCarbon\.venv` |
 | Node / npm | v26.13.0 / 12.2.2 |
 | Browser for UI checks | Microsoft Edge (installed at the default Windows path); Playwright-bundled Chromium (Chrome Headless Shell 161.0.8219.4) and Firefox 162.0.1 downloaded to the local Playwright cache for this pass; CI `ubuntu-latest` installs the same Playwright Chromium and Firefox builds |
-| Docker CLI / Compose | 29.9.3 / v5.7.0 — daemon started via Docker Desktop for the 2026-12-29 verification pass (`docker info` returned server 29.9.3) |
+| Docker CLI / Compose | 29.9.3 / v5.7.0 — daemon started via Docker Desktop for the 2026-12-29 verification pass (`docker info` returned server 29.9.3); containers run on WSL2 kernel `6.18.58.1-microsoft-standard-WSL2`, which has no `/sys/class/powercap` and no `/proc/sys/kernel/btf/vmlinux` (blocks RAPL/eBPF tools, see §3 real-world validation) |
 | Trivy (local image scan) | 0.77.0 (official Windows release downloaded to a temp directory; not added to the project) |
 | Network | Available (PiPy/npm installs and research fetches worked) |
 
@@ -31,7 +31,7 @@ below are copied from real runs, not projections.
 | 1 — Research and product validation | Done (with caveat) | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy / Perf Sentinel; cloud provider carbon interfaces; licence, upstream activity, demand and proceed decision | [RESEARCH.md](RESEARCH.md) (incl. §6 addendum), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). **Caveat:** demand validation is indirect only — no user interviews or usage data; see RESEARCH.md §6.4 |
 | 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policy, incomplete-SCI refusal, 14 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, `concurrent-equal-share/v1` allocation with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
-| 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v1, five working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
+| 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v1, five working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was also imported, and the Kepler fetcher was run against a real Prometheus 3.17.0 (see *Real-world validation* in §3), which exposed and fixed a CodeCarbon timestamp-offset trap and a PowerJoular sentinel-row bug. The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed on Edge, Playwright Chromium and Playwright Firefox (the last two both locally and in CI against the Compose stack); 22 screenshots in `docs/screenshots/`, 44 per Chromium+Firefox run |
 | 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows. The Kepler fetcher is the only outbound HTTP client in the package: no redirects, no URL credentials, bounded timeout and response size (see §7) |
 | 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, browser e2e on Chromium and Firefox against the Compose stack, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52498285690`; earlier `52482514976`, `52474826502`, `52467634059`, `52469021495`, `52470483565`, `52471234247`, `52471755723`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner and the browser e2e check against it (§3). The first CI run exposed two failures that were fixed (see §3) |
@@ -42,7 +42,7 @@ below are copied from real runs, not projections.
 
 | Command | Result |
 |---|---|
-| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **220 passed**, 1 warning, **95.39 %** coverage (threshold 75 %) — after the Kepler HTTP snapshot fetcher and its 62 tests were added (Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
+| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **229 passed**, 1 warning, **95.51 %** coverage (threshold 75 %) — after the real-world validation pass added the PowerJoular sentinel and `utc_offset` tests (Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
 | `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the same paths |
 | `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`40 files already formatted`). Enforced in CI |
 | `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 23 source files` |
@@ -306,6 +306,87 @@ matrix response shape, and Kepler `docs/user/metrics.md` (checked 2026-12-29) fo
 counter's labels and overlapping `zone` values. The fetcher and its routes were **not**
 exercised in the Compose stack or in CI beyond the unit/integration suite.
 
+### Real-world validation pass: CodeCarbon, PowerJoular, Prometheus (2026-12-29/30)
+
+Goal: stop relying only on synthetic fixtures and run the adapters/fetcher against output
+from the real tools where this machine can. Runs used temporary databases under the OS temp
+directory; the live demo server on port 8420 was not touched.
+
+**CodeCarbon 3.3.3 (real output, 2026-12-29).**
+
+* `codecarbon==3.3.3` (the version the adapter cites) was installed into a temporary venv.
+  `EmissionsTracker(project_name="tracecarbon-real-validation", tracking_mode="process",
+  measure_power_secs=1, ...)` tracked 400,000 SHA-256 iterations on this Windows laptop
+  (`python 3.11.9`, `os=Windows-10-10.0.26200-SP0`, `cpu_model=Intel(R) Core(TM)
+  i5-8265U CPU @ 1.60GHz`).
+* Output `emissions.csv`: 1 row, `duration=3.4366338`, `energy_consumed=1.0375678055822125e-05`
+  kWh, `codecarbon_version=3.3.3`, `tracking_mode=process`, `timestamp=2026-12-29T16:12:02`
+  (no offset).
+* `tracecarbon import codecarbon-csv emissions.csv --host gaurav-laptop --container-id
+  ctr-real-validation --service tracecarbon-validation` → exit 0, inserted 1, evidence
+  `estimated`, `normalized_value=37.352441 J`, hardware/provenance metadata stored.
+* **Defect surfaced:** the CSV timestamp is local wall-clock time. CodeCarbon 3.3.3 writes
+  `timestamp=datetime.now().strftime("%Y-%m-%dT%H:%M:%S")` (`emissions_tracker.py` line 1363),
+  so on this UTC+05:30 machine the row `16:12:02` was stored as `16:12:02Z` — 5 h 30 min
+  after the actual run (~10:42Z), which would break correlation with traces. Fix: new
+  `utc_offset` option (`--utc-offset` CLI, `utc_offset` API form field, `ImportOptions`)
+  applied only to naive timestamps in CodeCarbon, PowerJoular ISO and generic JSON.
+  Re-import with `--utc-offset +05:30` stored
+  `period_start=2026-12-29T10:41:58.563366+00:00`, `period_end=2026-12-29T10:42:02+00:00`
+  (matching the run) with the same 37.352441 J and `estimated` class. Without the option the
+  behaviour is unchanged (naive = UTC); timestamps that already carry an offset are never
+  rewritten; invalid offsets are rejected before parsing (API 422, CLI exit 2).
+
+**PowerJoular 2.0.0 (real output, 2026-12-29).**
+
+* Official `powerjoular.exe` 2.0.0 (3,977,819 bytes) from the GitHub release
+  (`joular/powerjoular`). `powerjoular -h` confirmed the 2.0.0 options and the Windows build.
+* System CSV (`-f system.csv -t`): 7 rows with header
+  `Timestamp,CPU Usage,Total Power,CPU Power,GPU Power` and Unix-second timestamps, e.g.
+  `1798540999,0.6077,13.1952,13.1952,0.0000`. `tracecarbon import powerjoular-csv system.csv
+  --host gaurav-laptop` → exit 0, **5** intervals inserted (final sample dropped),
+  `measured`, quality `medium`.
+* Process CSV (`-p <pid> -f process.csv -t` against a busy Python worker): header
+  `Timestamp,CPU Usage,CPU Power` as documented. One run recorded `0.0000` for the worker and
+  imports as reported. When the worker exited while PowerJoular kept running, PowerJoular
+  wrote `-1.0000` in both value columns for every later second (observed file `short-4388.csv`,
+  timestamps 1798541093–1798541099).
+* **Defect surfaced and fixed:** the adapter rejected any negative power, so a real process
+  file containing `-1.0000` sentinel rows failed to import. Process-file `-1.0000` samples are
+  now treated as "process could not be read": intervals touching them are skipped and counted
+  in a warning, a file with only sentinel intervals is refused with an explanatory error
+  (exit 2), and other negative power values are still rejected.
+
+**Prometheus 3.17.0 + the Kepler fetcher (real server, 2026-12-29).**
+
+* `prom/prometheus:latest` resolved to **Prometheus 3.17.0** (build `20261211-08:25:24`,
+  revision `09044a3c117f4690a75518ae0ef591a9c7181939`) — the exact version recorded in the
+  fetcher research. Run on `127.0.0.1:19090` with `scrape_interval: 1s`, scraping a temporary
+  stdlib exporter on `host.docker.internal:9899/metrics` that served
+  `kepler_container_cpu_joules_total` for two containers (`zone="package"` and a `"core"`
+  series) advancing 12.5 J/s. The Prometheus target reported `health: up`.
+* `tracecarbon fetch kepler --url http://127.0.0.1:19090 --start 2026-12-29T10:49:50Z
+  --end 2026-12-29T10:50:02Z --step 1s --out fetched_snapshot.txt --preview` → exit 0:
+  `series=2`, `samples=12`, `skipped_non_finite=0`; imported **10** observations (5 one-second
+  windows per container at 12.39–12.60 J against the 12.5 J/s rate), `measured`; the
+  `zone="core"` series was excluded by the generated PromQL
+  `kepler_container_cpu_joules_total{zone="package"}`; provenance (`query_url`, `promql`,
+  `query_start`, `query_end`, `query_step`) was stored on each observation.
+* This validates the fetcher's HTTP/JSON contract against a real Prometheus. The exporter's
+  values are synthetic and the server is not Kepler, so Kepler's own exporter and RAPL
+  metering remain unvalidated here.
+
+**Not runnable on this host (recorded honestly).**
+
+* **Scaphandre 1.0.2** (`hubblo/scaphandre:latest`, `scaphandre --version` = 1.0.2):
+  `docker run --rm --privileged hubblo/scaphandre:latest stdout -t 3 -s 1 --raw-metrics`
+  panicked with `scaphandre::sensors::powercap_rapl: Couldn't find intel_rapl modules` /
+  `No such file or directory` (`src/sensors/powercap_rapl.rs:158`). A privileged `alpine`
+  check confirmed `/sys/class/powercap` is absent from the WSL2 kernel. The adapter's
+  snapshot format could therefore not be compared with live Scaphandre output.
+* **Kepler exporter:** needs eBPF/BTF and RAPL; the WSL2 kernel exposes no
+  `/proc/sys/kernel/btf/vmlinux` and no powercap, so no Kepler DaemonSet was run.
+
 ### Browser e2e pass: Chromium and Firefox, local and in CI (2026-12-29)
 
 `apps/web/e2e/ui-check.mjs` no longer assumes a local Edge/Chrome install. It now:
@@ -406,22 +487,26 @@ log):
 | SCI | `tests/` | Formula, unit normalisation, incomplete inputs with no result, evidence warnings, report hash, Markdown export, API validation |
 | Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database, series coverage gaps (merging half-open windows, truncation), correlated-trace projection |
 | Compose / CI smoke | `.github/workflows/ci.yml` | Build, Trivy scan, compose config, full Compose stack on the runner (feeder exit 0, health counts, 4 live traces, complete synthetic SCI report), teardown |
-| Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV, Kepler Prometheus deltas and zone selection (plus one-pass escape round-trip), Scaphandre timestamped Prometheus snapshots (host counter/gauge `measured`, process gauge `estimated`, metric filter/`all`, untimestamped and malformed input rejected, label identity mapping, `cmdline`/credential-like label redaction), generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id |
+| Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV (incl. `-1.0000` sentinel skipping, all-sentinel refusal, other negatives rejected), Kepler Prometheus deltas and zone selection (plus one-pass escape round-trip), Scaphandre timestamped Prometheus snapshots (host counter/gauge `measured`, process gauge `estimated`, metric filter/`all`, untimestamped and malformed input rejected, label identity mapping, `cmdline`/credential-like label redaction), generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id, `utc_offset` validation and its effect on naive CodeCarbon/PowerJoular/generic-JSON timestamps (explicit offsets and Unix epochs unchanged) |
 | Kepler fetcher | `tests/test_fetch.py` | Step/duration and URL validation without network; stub `/api/v1/query_range` request shape and matrix rendering; NaN/Inf skipping; labels with quotes/backslashes/newlines round-trip through the Kepler parser; HTTP error, Prometheus error, invalid JSON, non-matrix, size cap, timeout, dropped connection, refused redirect; deterministic provenance in `raw_reference.extra` and idempotent re-fetch; `--out` / `--no-import` and re-import of the saved snapshot; CLI exit codes and API `200`/`422`/`502` paths |
-| API | `tests/test_api.py`, `tests/test_fetch.py` | All `/api/v1/*` routes incl. single-allocation lookup, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, Scaphandre import evidence split and untimestamped rejection, `POST /api/v1/fetch/kepler` success/validation/upstream/parser error mapping, OTLP endpoint, measurement detail coverage/correlation |
+| API | `tests/test_api.py`, `tests/test_fetch.py` | All `/api/v1/*` routes incl. single-allocation lookup, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, `utc_offset` form field and 422 on invalid offsets, Scaphandre import evidence split and untimestamped rejection, `POST /api/v1/fetch/kepler` success/validation/upstream/parser error mapping, OTLP endpoint, measurement detail coverage/correlation |
 | CLI | `tests/test_cli.py`, `tests/test_fetch.py` | Seed, import (file and stdin), `TRACECARBON_MAX_IMPORT_BYTES` enforcement (exit 2), `fetch kepler` (import, `--out`, `--no-import`, error exits), correlate, allocate, SCI, status, serve |
 | Web unit tests | `apps/web` (Vitest) | Formatting helpers, API client, component behaviour, coverage-gap notice and correlated-trace link |
 | UI e2e | `apps/web/e2e/ui-check.mjs` | Routes, interactions, synthetic labels, console errors, axe accessibility at desktop and mobile widths |
 
-All fixtures are deterministic and synthetic; no test touches live hardware, a grid API
-or the network.
+All automated fixtures are deterministic and synthetic; no test touches live hardware, a
+grid API or the network. The separate manual runs against real CodeCarbon, PowerJoular and
+Prometheus are recorded in §3 and are not part of the automated suite.
 
 ## 5. What was not executed
 
-* **Live Prometheus/Kepler fetching.** The Kepler fetcher was verified only against an
-  in-process stub HTTP server that reproduces the documented `/api/v1/query_range` matrix
-  response. No real Prometheus query, Kepler exporter or live endpoint was queried, and the
-  fetch route is not exercised in the Compose stack.
+* **Live Kepler exporter / Scaphandre.** Neither could run on this machine: Docker Desktop's
+  WSL2 kernel has no `/sys/class/powercap` (Scaphandre 1.0.2 panicked with "Couldn't find
+  intel_rapl modules") and no `/proc/sys/kernel/btf/vmlinux` (Kepler needs eBPF/BTF). Their
+  adapters are still verified against format-faithful synthetic snapshots only, not against
+  their live output. The Kepler *fetcher* was run against a real Prometheus 3.17.0 server
+  serving a test exporter (§3), not against Kepler itself, and the fetch route is still not
+  exercised in the Compose stack.
 * **WebKit/Safari.** Browser checks now run on Microsoft Edge, Playwright Chromium and
   Playwright Firefox (locally and in CI against the Compose stack), but Safari/WebKit is not
   exercised.
@@ -430,9 +515,10 @@ or the network.
   seeded-demo run is verified locally on Edge, Chromium and Firefox.
 * **Non-Linux Docker hosts / other architectures.** Compose runs on the GitHub
   `ubuntu-latest` runner (amd64) and on Windows Docker Desktop; arm64 was not exercised.
-* **Real hardware or real measurement tools.** No CodeCarbon run, Kepler exporter,
-  PowerJoular process, Scaphandre or GMT instance was executed. Adapters were verified
-  against format-faithful synthetic files only.
+* **Other measurement tools.** No Green Metrics Tool or Spanergy instance was run (adapters
+  are planned, not implemented). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was
+  imported, but PowerJoular was exercised only on Windows and CodeCarbon only in `process`
+  tracking mode.
 
 ## 6. Definition-of-done checklist (from the build brief)
 
@@ -443,18 +529,18 @@ or the network.
 | Current SCI and OTel specifications verified | Met | SCI v1.1.0 / ISO/IEC 21031:2024 reference / `sci-otel` Pre-Draft status recorded in [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md) |
 | Local demo startable from a clean checkout with documented commands | Met | CI checks out a clean clone on Ubuntu and Windows and runs the suite; the Compose smoke test starts the documented stack from that checkout; wheel also installed in a fresh venv and served locally |
 | Sample service emits real OpenTelemetry traces | Met | `apps/demo-service` with OTel SDK 1.46.2; real OTLP/HTTP traces observed (5 spans per checkout) |
-| Verified measurement source or documented import adapter supplies observations | Met (fixtures only) | Five working adapters, exercised on synthetic snapshots; no live measurement tool was run |
+| Verified measurement source or documented import adapter supplies observations | Met (partly real) | Five working adapters. Real CodeCarbon 3.3.3 `emissions.csv` and PowerJoular 2.0.0 Windows CSV (system and process) were imported, exposing and fixing a CodeCarbon timezone trap (`--utc-offset`) and PowerJoular `-1.0000` sentinel rows; the Kepler fetcher ran against a real Prometheus 3.17.0. Scaphandre and a live Kepler exporter could not run on this host (no RAPL/powercap/BTF); their formats are still verified against format-faithful snapshots only |
 | Trace-to-measurement correlation works on the demo | Met | Seeded demo and live feeder run both correlated spans to container/host-scoped observations |
 | At least one allocation policy implemented, explained, tested | Met | `concurrent-equal-share/v1`, with conservation and limitations in [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md) |
 | Raw measurements, estimates, allocations, SCI results visibly distinguished | Met | Evidence classes, badges, labels, UI pages, CSV/Markdown exports |
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 220 Python (95.39 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (run `52498285690`) |
+| Unit, integration, UI tests pass | Met | 229 Python (95.51 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (run `52498285690`) |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
-| README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands; [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands, including `--utc-offset`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52482514976`, with the Kepler fetcher and 220 tests; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
@@ -481,9 +567,11 @@ or the network.
    observation to demonstrate coverage. This is intended and documented.
 8. **Measurement adapters use Prometheus text snapshots and stay network-free.** A Kepler
    snapshot can now be fetched from a Prometheus-compatible endpoint by the separate
-   `tracecarbon fetch kepler` command or `POST /api/v1/fetch/kepler`; the fetcher has only
-   been exercised against a stub server, not a live Prometheus/Kepler deployment, and it
-   deliberately fetches one explicit metric and zone over one range. Scaphandre's own
+   `tracecarbon fetch kepler` command or `POST /api/v1/fetch/kepler`; the fetcher is verified
+   against unit stubs and was exercised against a real Prometheus 3.17.0 with a test
+   exporter, but not against a live Kepler exporter/Kepler deployment (Kepler needs a Linux
+   host with RAPL/powercap and eBPF/BTF), and it deliberately fetches one explicit metric
+   and zone over one range. Scaphandre's own
    `/metrics` exporter writes no sample timestamps (verified in the v1.0.3 source), so the
    adapter only accepts Prometheus-stored/exported samples with explicit timestamps and
    refuses untimestamped scrapes with an explanation; Scaphandre live fetching and its JSON
@@ -517,6 +605,12 @@ or the network.
     separately). It is not stored evidence and changes as new spans or observations arrive.
 15. **The Compose feeder's SCI report is illustrative only.** It exists so the SCI screen
     has content on a bare Compose database; every input is a labelled synthetic fixture.
+16. **Timezone-less source timestamps need `utc_offset` when the producing host is not on
+    UTC.** CodeCarbon 3.3.3 writes local wall-clock time with no offset (verified in a real
+    run: an IST host's `16:12:02` row was 5 h 30 min ahead of the actual run until imported
+    with `--utc-offset +05:30`). TraceCarbon never guesses the producing host's timezone:
+    the default stays UTC, and operators pass `--utc-offset` / `utc_offset` (or export
+    with explicit offsets). PowerJoular 2.0.0's Unix-epoch timestamps are unaffected.
 
 ## 8. Roadmap (based on validated gaps)
 
@@ -526,10 +620,14 @@ or the network.
   text snapshots with a synthetic fixture and feeder integration; Kepler HTTP snapshot
   fetcher (CLI + API) reusing the Kepler parser with provenance in `raw_reference.extra`;
   browser e2e broadened to Playwright Chromium and Firefox and run in CI against the live
-  Compose stack (screenshots uploaded as an artifact).
+  Compose stack (screenshots uploaded as an artifact); real-world validation against
+  CodeCarbon 3.3.3, PowerJoular 2.0.0 and Prometheus 3.17.0 with fixes for PowerJoular
+  `-1.0000` sentinel rows and the new `--utc-offset` / `utc_offset` option for timezone-less
+  timestamps.
 * **Now (v0.1.x):** harden and document the v0.1 line from real usage; optional fetch UI on
   the Integrations page; optional Scaphandre live Prometheus query and JSON exporter import;
-  optional WebKit/Safari browser coverage.
+  optional WebKit/Safari browser coverage; validate Scaphandre/Kepler adapters against live
+  output on a Linux host with RAPL/powercap and BTF.
 * **Next (v0.2):** pluggable allocation policies (e.g. CPU-time weighted share) behind the
   same conservation checks; multi-window allocation summaries per service; optional
   token/auth for the API; CSV export of observations and allocations; operator retention
@@ -540,8 +638,9 @@ or the network.
 
 ## 9. Next concrete task
 
-The browser e2e and Kepler-fetcher items from the earlier brief are complete. **Start the
-v0.2 line** with pluggable allocation policies behind the existing conservation checks:
+The browser e2e, Kepler-fetcher and real-world validation items (CodeCarbon 3.3.3,
+PowerJoular 2.0.0, Prometheus 3.17.0) are complete. **Start the v0.2 line** with pluggable
+allocation policies behind the existing conservation checks:
 
 1. Design a policy registry keyed by versioned policy name (keeping
    `concurrent-equal-share/v1` as the default and unchanged for existing runs), with a
@@ -557,6 +656,7 @@ v0.2 line** with pluggable allocation policies behind the existing conservation 
 
 Follow-ups after that: optional fetch UI on the Integrations page (the Kepler API/CLI
 fetcher is not wired into the browser UI yet), optional Scaphandre live Prometheus
-querying/JSON export, pagination/retention tooling and the remaining v0.2 items in §8.
+querying/JSON export, pagination/retention tooling, validation against live Scaphandre and
+Kepler output on a Linux host with RAPL/powercap and BTF, and the remaining v0.2 items in §8.
 Documentation-only updates are not a task; each change ships with tests, an updated
 CHANGELOG entry and a green CI run recorded here.

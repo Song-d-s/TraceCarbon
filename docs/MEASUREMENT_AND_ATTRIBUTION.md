@@ -48,8 +48,8 @@ never read the database and never modify the input. The CLI and API use the same
 
 | Adapter id | Source / version checked | Input | Evidence class | Quality | Notes |
 |---|---|---|---|---|---|
-| `codecarbon-csv` | CodeCarbon v3.3.3 (MIT), checked 2026-12-27 | `emissions.csv` | `estimated` | medium | Uses `energy_consumed` (kWh) or falls back to `cpu_energy + gpu_energy + ram_energy`. CodeCarbon is a tracked-run estimate; RAM power is modelled. `timestamp` (UTC) + `duration` gives the window. Hostname is not in the CSV and must be supplied by the operator. |
-| `powerjoular-csv` | PowerJoular 2.0.0 (GPL-3.0, **format only**), checked 2026-12-27 | System CSV or process CSV | `measured` | medium | Each pair of consecutive samples becomes a window at average power `P` watts. System file uses `Total Power`; process file uses `CPU Power`. `CPU Usage` is retained in raw reference. Gaps larger than 3× median are flagged in warnings. |
+| `codecarbon-csv` | CodeCarbon v3.3.3 (MIT), checked 2026-12-27; real v3.3.3 run checked 2026-12-29 | `emissions.csv` | `estimated` | medium | Uses `energy_consumed` (kWh) or falls back to `cpu_energy + gpu_energy + ram_energy`. CodeCarbon is a tracked-run estimate; RAM power is modelled. `timestamp` + `duration` gives the window. CodeCarbon 3.3.3 writes the timestamp as **local wall-clock time with no offset** (`datetime.now().strftime(...)` in `emissions_tracker.py`); naive timestamps are read as UTC unless `--utc-offset` / `utc_offset` names the producing host's offset. Hostname is not in the CSV and must be supplied by the operator. |
+| `powerjoular-csv` | PowerJoular 2.0.0 (GPL-3.0, **format only**), checked 2026-12-27; real v2.0.0 Windows run checked 2026-12-29 | System CSV or process CSV | `measured` | medium | Each pair of consecutive samples becomes a window at average power `P` watts. System file uses `Total Power`; process file uses `CPU Power`. `CPU Usage` is retained in raw reference. Gaps larger than 3× median are flagged in warnings. Process files write `-1.0000` in both value columns when the monitored process cannot be read; those sentinel samples are skipped and counted, intervals touching them are not imported, and a file with only sentinel samples is refused. PowerJoular 2.0.0 writes Unix epoch seconds; naive ISO timestamps follow `--utc-offset`. |
 | `kepler-prometheus` | Kepler v0.14.3 (Apache-2.0), checked 2026-12-27; metric/label reference and Prometheus query API re-checked 2026-12-29 | Prometheus text exposition snapshot with explicit millisecond timestamps | `measured` | medium | Reads one cumulative counter (default `kepler_container_cpu_joules_total`) for one `--metric` and one `--zone`. Consecutive samples for the same label set produce a delta; negative deltas (counter reset) are skipped with a warning. Labels map to `container_id`, `container_name`, `pod`, `node`, `zone`. Label values are unescaped in one pass (`\\`, `\"`, `\n`). A snapshot for this adapter can be produced by the separate HTTP fetcher below. |
 | `scaphandre-prometheus` | Scaphandre v1.0.3 (Apache-2.0), checked 2026-12-29 | Prometheus text exposition snapshot with explicit millisecond timestamps | `measured` for host energy/power; `estimated` for per-process power | medium (host); low (process) | Reads `scaph_host_energy_microjoules` (counter Δ → J), `scaph_host_power_microwatts` and `scaph_process_power_consumption_microwatts` (gauge → W, left sample held over `[t_i, t_{i+1})`). Omit `--metric` (or pass `all`) to import every supported metric present; otherwise one supported metric name filters. Requires ≥ 2 timestamped samples per series. Scaphandre's own `/metrics` exporter writes **no timestamps** (verified in `src/exporters/prometheus.rs` at v1.0.3), so only a Prometheus-stored/federated/exported snapshot works; untimestamped input is refused with an explanation. Host energy/power are sensor/platform telemetry. Scaphandre computes per-process power as host power change × the process's CPU-usage share between scrapes, so the adapter stores it as `estimated` / `modeled_estimate`, `direct_measurement=false`, quality `low`, and says so in every limitation list. |
 | `generic-json` | TraceCarbon schema v1 | JSON array or `{"observations": [...]}` | derived from `method` + `direct_measurement` | caller-supplied | For custom instrumentation. The caller declares method and directness; a contradictory `evidence_class` is rejected. |
@@ -58,6 +58,19 @@ never read the database and never modify the input. The CLI and API use the same
 **Planned, not implemented:** `green-metrics-tool-export`, `spanergy`. They appear in
 `/api/v1/adapters` with `status: "planned"` so the UI and CLI tell the truth about coverage.
 Importing them fails with an explicit error.
+
+### Timestamps without an offset (`--utc-offset` / `utc_offset`)
+
+Epoch-based sources (Kepler and Scaphandre Prometheus snapshots in milliseconds, PowerJoular
+2.0.0 CSV in seconds) are timezone-independent. CSV/JSON sources may instead carry a
+timezone-less ISO timestamp: CodeCarbon 3.3.3 writes local wall-clock time, and a generic
+exporter may do the same. Import options accept `utc_offset` (CLI `--utc-offset`, API form
+field `utc_offset`; `Z`, `±HH:MM` or `±HHMM`, range −14:00..+14:00). It is applied **only**
+when a timestamp has no offset of its own; timestamps that already carry `Z` or an offset
+are never rewritten. When omitted, naive timestamps are read as UTC — the historical
+behaviour. `utc_offset` does not change the stored schema: windows are always stored in
+UTC. The option is validated on `ImportOptions` creation, so a malformed value is API `422`
+and CLI exit 2 before any parsing.
 
 ### Kepler HTTP snapshot fetcher (`fetch.py`, CLI `fetch kepler`, `POST /api/v1/fetch/kepler`)
 

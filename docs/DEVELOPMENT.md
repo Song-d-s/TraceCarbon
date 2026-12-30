@@ -113,7 +113,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (220 tests as of the 2026-12-29 pass)
+tests/                                  pytest suite (229 tests as of the 2026-12-30 pass)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config

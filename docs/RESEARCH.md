@@ -70,6 +70,16 @@ errors return `status: "error"` with `errorType` and `error`. TraceCarbon's fetc
 this shape, uses RFC 3339 UTC for `start`/`end`, sends the operator's `step` unchanged, and
 does not send the optional `timeout` parameter (the HTTP client timeout is local).
 
+**Validation note (2026-12-29/30).** The fetcher was exercised against a real Prometheus
+**3.17.0** (build `20261211-08:25:24`, revision `09044a3c117f46`) container scraping a
+temporary test exporter over `127.0.0.1:19090`; the generated PromQL
+`kepler_container_cpu_joules_total{zone="package"}` returned 2 series / 12 samples over a
+12 s, 1 s-step range and imported 10 one-second delta observations. Separately, a real
+**CodeCarbon 3.3.3** run showed that its CSV `timestamp` is local wall-clock time
+(`datetime.now()` in `emissions_tracker.py`, no offset), which motivated the `utc_offset`
+import option, and a real **PowerJoular 2.0.0** Windows run showed `-1.0000` sentinel rows in
+process CSVs when the monitored process cannot be read.
+
 Other arXiv paper `2611.32731` was surfaced during the search but **not inspected** and is
 not relied upon. Upstream documentation URLs that returned 404 during research were
 replaced by raw GitHub documentation files or release pages.
