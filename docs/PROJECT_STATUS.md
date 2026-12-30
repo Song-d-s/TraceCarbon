@@ -83,6 +83,7 @@ Workflow runs observed through the GitHub API:
 | CI `52709288911` (commit `73fc669`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the per-service multi-window allocation breakdown, migration v2 and `allocation_unattributed` |
 | CI `52709806054` (commit `ca6bbb6`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52709288911` |
 | CI `52714256098` (commit `2d22409`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including optional bearer-token API authentication and Compose/Collector/feeder/health-check forwarding |
+| CI `52714675812` (commit `aa26ef9`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52714256098` |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets

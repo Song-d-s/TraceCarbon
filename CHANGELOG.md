@@ -173,6 +173,8 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `52714675812` (commit `aa26ef9`): all six jobs green, documentation-only
+  follow-up recording run `52714256098`.
 * GitHub Actions run `52714256098` (commit `2d22409`): all six jobs green (Python 3.11/3.12
   on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
   Chromium/Firefox e2e), Dependency review skipped on push. Records the optional bearer-token
