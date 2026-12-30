@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from datetime import UTC, timedelta
 from pathlib import Path
 
@@ -10,14 +12,14 @@ from tracecarbon.schemas import (
     SCIInputValue,
 )
 from tracecarbon.sci import calculate_sci
-from tracecarbon.storage import Database
+from tracecarbon.storage import MIGRATIONS, Database
 
 
 def test_migration_is_idempotent_and_reports_schema_version(tmp_path: Path):
     db = Database(tmp_path / "m.db")
     db.migrate()
     db.migrate()
-    assert db.schema_version() == 1
+    assert db.schema_version() == 2
     tables = {
         r["name"] for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
     }
@@ -26,6 +28,7 @@ def test_migration_is_idempotent_and_reports_schema_version(tmp_path: Path):
         "observations",
         "allocation_runs",
         "allocations",
+        "allocation_unattributed",
         "sci_reports",
         "schema_migrations",
     } <= tables
@@ -201,3 +204,105 @@ def test_observation_filters(db: Database, make_observation, t0):
     assert db.query_observations(source="s.early")[1] == 1
     assert len(db.all_observations(start=t0.astimezone(UTC) + timedelta(hours=1))) == 1
     assert len(db.all_observations(end=t0 + timedelta(hours=1))) == 1
+
+
+def test_v1_database_migrates_and_backfills_current_unattributed(
+    tmp_path: Path, make_observation, make_span, t0
+):
+    path = tmp_path / "legacy.db"
+    raw = sqlite3.connect(path)
+    raw.executescript(MIGRATIONS[0][2])
+    raw.execute(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+    )
+    raw.execute("INSERT INTO schema_migrations VALUES (1, 'initial schema', ?)", (t0.isoformat(),))
+    raw.commit()
+    raw.close()
+
+    legacy = Database(path)
+    obs = make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    span = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=5))
+    legacy.insert_spans([span])
+    legacy.insert_observations([obs])
+    records, run = allocate([obs], [span])
+    assert len(records) == 1 and len(run.unattributed) == 1
+    # Simulate v1 storage: run history and current shares exist, the unattributed table does not.
+    legacy.conn.execute(
+        "INSERT INTO allocation_runs(run_id, policy, window_start, window_end, created_at, payload) "
+        "VALUES (?,?,?,?,?,?)",
+        (
+            run.run_id,
+            run.policy,
+            run.window_start.isoformat(),
+            run.window_end.isoformat(),
+            run.created_at.isoformat(),
+            run.model_dump_json(),
+        ),
+    )
+    for r in records:
+        legacy.conn.execute(
+            """
+            INSERT INTO allocations(
+                allocation_id, run_id, policy, policy_version, observation_id, trace_id, span_id,
+                service_name, target_basis, allocated_joules, allocated_unit, evidence_class, basis,
+                inputs, quality, assumptions, limitations, engine_version, computed_at, payload
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                r.allocation_id,
+                r.run_id,
+                r.policy,
+                r.policy_version,
+                r.observation_ids[0],
+                r.trace_id,
+                r.span_id,
+                r.service_name,
+                r.target_basis.value,
+                r.allocated_joules,
+                r.allocated_unit,
+                r.evidence_class.value,
+                r.basis,
+                json.dumps(r.inputs, default=str),
+                r.quality.model_dump_json(),
+                json.dumps(r.assumptions),
+                json.dumps(r.limitations),
+                r.engine_version,
+                r.computed_at.isoformat(),
+                r.model_dump_json(),
+            ),
+        )
+    legacy.conn.commit()
+    legacy.close()
+
+    upgraded = Database(path)
+    assert upgraded.migrate() == [2]
+    assert upgraded.schema_version() == 2
+    row = upgraded.conn.execute("SELECT * FROM allocation_unattributed").fetchone()
+    assert row["observation_id"] == obs.observation_id
+    assert row["run_id"] == run.run_id
+    assert row["policy"] == run.policy
+    assert row["policy_version"] == run.policy_version
+    assert row["service_name"] == run.unattributed[0].service_name
+    assert row["joules"] == pytest.approx(30.0)
+    upgraded.close()
+
+
+def test_replace_allocations_clears_stale_unattributed_slice(db: Database, make_observation, make_span, t0):
+    obs = make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    short = make_span(span_id="short", start=t0, end=t0 + timedelta(seconds=5))
+    full = make_span(span_id="full", start=t0, end=t0 + timedelta(seconds=10))
+    db.insert_spans([short, full])
+    db.insert_observations([obs])
+
+    records, run = allocate([obs], [short])
+    db.replace_allocations([obs.observation_id], records, run)
+    assert len(run.unattributed) == 1
+    count = db.conn.execute("SELECT COUNT(*) AS c FROM allocation_unattributed").fetchone()["c"]
+    assert count == 1
+
+    # A rerun that covers the whole observation leaves no unattributed slice behind.
+    records2, run2 = allocate([obs], [full])
+    assert run2.unattributed == []
+    db.replace_allocations([obs.observation_id], records2, run2)
+    assert db.conn.execute("SELECT COUNT(*) AS c FROM allocation_unattributed").fetchone()["c"] == 0
+    assert db.allocation_runs(limit=10)[0].run_id == run2.run_id

@@ -239,6 +239,21 @@ divides it by each span's `tracecarbon.cpu_time_ms` attribute when positive and 
 otherwise by its wall-clock duration in milliseconds as a documented CPU-time proxy.
 Unknown policy ids exit with code 2 and print the supported ids.
 
+To inspect the current shares per service across observation windows without re-running
+allocation:
+
+```powershell
+.\.venv\Scripts\tracecarbon.exe allocations --db data/examples.db
+.\.venv\Scripts\tracecarbon.exe allocations --db data/examples.db --service storefront
+.\.venv\Scripts\tracecarbon.exe allocations --db data/examples.db --policy concurrent-equal-share/v1
+```
+
+Each service row lists its windows with allocated joules, observation energy, share
+fraction, unattributed joules, conservation ratio, run ids and policy metadata. Totals are
+separate per policy; unattributed energy is listed at the observation level under
+`unattributed`, and allocatable observations with no current allocation appear under
+`unallocated_observations`.
+
 Via HTTP:
 
 ```powershell
@@ -250,6 +265,7 @@ curl.exe -s -X POST http://127.0.0.1:8420/api/v1/allocations/run `
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations?policy=cpu-time-weighted/v1"
 curl.exe -s "http://127.0.0.1:8420/api/v1/traces?limit=5"
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/summary?service=storefront"
+curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/by-service?service=storefront"
 # after reading the allocation_id from the run response:
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/<allocation_id>"
 # measurement detail adds read-only coverage gaps and correlated traces:

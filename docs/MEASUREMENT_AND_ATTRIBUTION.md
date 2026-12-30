@@ -327,6 +327,60 @@ Allocation records stored before v0.2 load with an empty `policy_parameters` map
   keep shares from an earlier run or policy; records carry their own `policy` and
   `policy_parameters`, and `GET /api/v1/allocations?policy=<id>` filters them.
 
+### Per-service, multi-window summaries
+
+`tracecarbon allocations` and `GET /api/v1/allocations/by-service` answer "what did each
+service receive across observation windows, under which policy, and what stayed
+unattributed?" without re-running allocation. The response is read-only and computed from
+the **current** stored shares (`allocations`) and current unattributed slices
+(`allocation_unattributed`, migration v2); append-only run history is never summed.
+
+* **Grouping.** One service row per `(service, policy)`. Each row lists its windows keyed by
+  `observation_id`, with the observation's full `[period_start, period_end)` bounds, source
+  and raw evidence class, plus the service's `allocated_joules`/`allocated_kwh` (sum of its
+  shares only), distinct spans/traces, allocations count, `incomplete_windows`, and the
+  policy's `policy_version`, `policy_parameters`, `basis`, assumptions and limitations.
+* **Never summed across policies.** A full rerun replaces all current shares; a windowed
+  rerun can leave untouched observations from an earlier policy, so the same service can
+  have one row per policy. `totals_by_policy` reports allocated and unattributed joules,
+  matched observation joules, conservation ratio, services, spans, allocations, windows
+  and `incomplete_windows` separately per policy. There is no policy-blind grand total;
+  `mixed_policies` is `true` when more than one policy is present. `policies` lists the
+  provenance of each policy id seen (registered or not).
+* **Window conservation.** Each window entry reports `observation_energy_joules` (the
+  observation's derived energy, power × duration), `observation_allocated_joules_total`
+  (all current shares for that observation, regardless of service filter),
+  `unattributed_joules`, `conservation_ratio = allocated_total / (allocated_total +
+  unattributed)`, `allocated_joules` and `share_fraction_of_observation` for the service,
+  its `run_ids`, `target_bases` and `quality_grades`. `fully_attributed` is true only when
+  the window has shares and zero unattributed energy; each row counts its
+  `incomplete_windows`. Shares are policy results (`evidence_class: allocated`), never
+  measurements, and the observation's own `evidence_class` stays visible separately.
+* **Unattributed energy stays at the observation level.** `unattributed` lists each
+  current unattributed slice with observation id, window, joules, energy, run id, policy
+  and version. Its `service_name` is only the observation target's service label for
+  grouping; the energy is *not* assigned to that service and is not included in any
+  service's `allocated_joules`. In a service-filtered query, window conservation still
+  shows the whole observation, while service rows and `unattributed` rows are filtered by
+  service name.
+* **Unallocated observations stay visible.** Energy/power observations with positive
+  normalized value that have neither a current share nor a current unattributed slice
+  (before any allocation, or skipped by allocation such as an overlapping window for the
+  same target) are listed under `unallocated_observations` with their energy, window,
+  class and reason. They carry no policy, so they remain listed under a policy filter and
+  are narrowed only by service (using `target.service_name` or `target.label()`).
+* **Filters.** `service` narrows rows by service name; `policy` narrows shares,
+  unattributed rows, totals and policy provenance to one registered policy (unknown id:
+  API `422`, CLI exit `2`); `start`/`end` select observation windows that **overlap** the
+  range (`period_end > start` and `period_start < end`), report each selected window's
+  full observation bounds, and reject `end <= start` (API `422`, CLI exit `2`).
+* **Limits.** This is a current-state projection, not a historical time series of reruns;
+  prior policy results remain inspectable through `GET /api/v1/allocations/runs` and each
+  run's payload. The response does not compute carbon or SCI, does not re-attribute
+  unattributed energy, and does not merge observation windows: allocation itself skips
+  overlapping windows for the same target, and the summary never adds shares from
+  different observation windows or policies together.
+
 ### What the policies deliberately do not do
 
 * They do not claim a span's energy was measured.

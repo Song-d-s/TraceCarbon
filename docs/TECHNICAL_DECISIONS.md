@@ -216,3 +216,30 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   for both policies. CPU-time weighting is explicitly a model, not a measurement, and is
   labelled as such in assumptions and limitations. Adding a policy is a code change that
   registers a new versioned id; behavioural changes to an existing id require a new id.
+
+## ADR-016: Per-service allocation summaries are current-state, policy-aware and window-aware
+
+* **Status:** Accepted (v0.2).
+* **Context:** The existing `allocation_summary` aggregates `allocations` rows and samples
+  one record's policy, so it can mislead after partial policy reruns; it also cannot show
+  per-window conservation or unattributed energy, which existed only inside historical
+  `allocation_runs` payloads. A multi-window service summary must never sum shares from
+  different policies or overlapping observation windows, and must keep unattributed energy
+  distinct from service allocations.
+* **Decision:** Add migration v2 with a current-state `allocation_unattributed` table
+  (observation id primary key, run id, policy, policy version, service label, window,
+  joules, payload), maintained transactionally by `Database.replace_allocations` (delete
+  for touched observations, then insert the run's slices) and backfilled from stored run
+  payloads on upgrade. Add read-only `service.allocation_by_service`, exposed as
+  `GET /api/v1/allocations/by-service` and `tracecarbon allocations`. Group current shares
+  by `(service, policy)` and observation window; report per-policy totals only; read
+  unattributed energy from the current-state table rather than history; list allocatable
+  observations with neither current shares nor a current slice under
+  `unallocated_observations`. Filters: `service`, `policy`, and `start`/`end` selecting
+  overlapping observation windows while reporting each window's full bounds.
+* **Consequences:** Summaries reflect the current stored state and cannot double count
+  across policies or observation windows. Unattributed energy stays at the observation
+  level with the target's service label only as a grouping hint. Historical policy results
+  remain available through append-only runs. The endpoint is read-only and computes no
+  carbon or SCI; the React UI does not consume it yet. Migration v2 is additive and safe
+  for existing databases (`schema_version` 1 → 2).

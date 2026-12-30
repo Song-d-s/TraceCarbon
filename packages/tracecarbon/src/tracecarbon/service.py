@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .adapters import AdapterError, ImportOptions, adapter_info
-from .allocation import allocate, policy_registry_info
+from .allocation import AllocationPolicyError, allocate, get_policy, policy_registry_info
 from .correlation import correlate_span
 from .fetch import KeplerFetchResult
 from .schemas import (
@@ -32,6 +32,7 @@ from .storage import Database
 
 __all__ = [
     "ADAPTER_PARSERS",
+    "allocation_by_service",
     "allocation_policies_payload",
     "allocation_summary",
     "correlation_summary",
@@ -388,6 +389,362 @@ def allocation_summary(
             sum(r.matched_observation_joules for r in related_runs), 1e-12
         )
     return out
+
+
+def _policy_provenance(
+    policy_id: str,
+    *,
+    version: str | None = None,
+    parameters: dict[str, Any] | None = None,
+    basis: str | None = None,
+    assumptions: list[str] | None = None,
+    limitations: list[str] | None = None,
+) -> dict[str, Any]:
+    try:
+        policy_def = get_policy(policy_id)
+    except AllocationPolicyError:
+        policy_def = None
+    return {
+        "policy": policy_id,
+        "policy_version": version or (policy_def.version if policy_def else None),
+        "policy_parameters": dict(parameters)
+        if parameters is not None
+        else (policy_def.parameter_values() if policy_def else {}),
+        "basis": basis or (policy_def.basis if policy_def else None),
+        "registered": policy_def is not None,
+        "title": policy_def.title if policy_def else None,
+        "assumptions": list(assumptions)
+        if assumptions is not None
+        else (list(policy_def.assumptions) if policy_def else []),
+        "limitations": list(limitations)
+        if limitations is not None
+        else (list(policy_def.limitations) if policy_def else []),
+    }
+
+
+def allocation_by_service(
+    db: Database,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    service: str | None = None,
+    policy: str | None = None,
+) -> dict[str, Any]:
+    """Read-only per-service breakdown of current allocation shares across observation windows.
+
+    Only current stored shares (``allocations``) and current unattributed slices
+    (``allocation_unattributed``) are read; run history is not summed. Service rows are
+    grouped by ``(service, policy)`` and windows by observation id, so shares from different
+    policies or from replaced runs are never combined. ``start``/``end`` select observation
+    windows that overlap the range; each reported window keeps its full observation bounds.
+    """
+    if start is not None:
+        start = ensure_utc(start)
+    if end is not None:
+        end = ensure_utc(end)
+    if start is not None and end is not None and end <= start:
+        raise ValueError("end must be later than start")
+    if policy is not None:
+        get_policy(policy)  # unknown policy -> AllocationPolicyError (ValueError)
+
+    scope = {
+        "start": start.isoformat() if start else None,
+        "end": end.isoformat() if end else None,
+        "service_name": service,
+        "policy": policy,
+    }
+    note = (
+        "Current stored allocation shares grouped by service, policy and observation window. "
+        "Shares are policy results, not measurements. Totals are reported per policy and are "
+        "never summed across policies. Unattributed energy belongs to an observation window, "
+        "not to a service; its service_name is the observation target's service label. "
+        "Unallocated observations have allocatable energy but no current shares or "
+        "unattributed slice."
+    )
+
+    share_where: list[str] = []
+    share_params: list[Any] = []
+    if start is not None:
+        share_where.append("o.period_end > ?")
+        share_params.append(start.isoformat())
+    if end is not None:
+        share_where.append("o.period_start < ?")
+        share_params.append(end.isoformat())
+    if service:
+        share_where.append("a.service_name = ?")
+        share_params.append(service)
+    if policy:
+        share_where.append("a.policy = ?")
+        share_params.append(policy)
+    share_where_sql = f"WHERE {' AND '.join(share_where)}" if share_where else ""
+    share_rows = db.conn.execute(
+        "SELECT a.*, o.period_start AS obs_period_start, o.period_end AS obs_period_end, "
+        "o.source AS obs_source, o.evidence_class AS obs_evidence_class, o.payload AS obs_payload "
+        "FROM allocations a JOIN observations o ON o.observation_id = a.observation_id "
+        f"{share_where_sql} "
+        "ORDER BY o.period_start, a.observation_id, a.service_name, a.span_id, a.allocation_id",
+        share_params,
+    ).fetchall()
+
+    whole_alloc = {
+        row["observation_id"]: float(row["j"] or 0.0)
+        for row in db.conn.execute(
+            "SELECT observation_id, SUM(allocated_joules) AS j FROM allocations GROUP BY observation_id"
+        ).fetchall()
+    }
+
+    unattr_where: list[str] = []
+    unattr_params: list[Any] = []
+    if start is not None:
+        unattr_where.append("window_end > ?")
+        unattr_params.append(start.isoformat())
+    if end is not None:
+        unattr_where.append("window_start < ?")
+        unattr_params.append(end.isoformat())
+    if policy:
+        unattr_where.append("policy = ?")
+        unattr_params.append(policy)
+    unattr_sql_where = f"WHERE {' AND '.join(unattr_where)}" if unattr_where else ""
+    unattr_rows_scope = db.conn.execute(
+        f"SELECT * FROM allocation_unattributed {unattr_sql_where} "
+        "ORDER BY window_start, window_end, observation_id",
+        unattr_params,
+    ).fetchall()
+    unattr_by_obs = {row["observation_id"]: row for row in unattr_rows_scope}
+    unattr_rows_list = [row for row in unattr_rows_scope if not service or row["service_name"] == service]
+
+    provenance_by_policy: dict[str, dict[str, Any]] = {}
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in share_rows:
+        record = AllocationRecord.model_validate_json(row["payload"])
+        pid = row["policy"]
+        if pid not in provenance_by_policy:
+            provenance_by_policy[pid] = _policy_provenance(
+                pid,
+                version=record.policy_version,
+                parameters=record.policy_parameters,
+                basis=record.basis,
+                assumptions=record.assumptions,
+                limitations=record.limitations,
+            )
+        group = groups.setdefault(
+            (row["service_name"], pid),
+            {"joules": 0.0, "spans": set(), "traces": set(), "allocations": 0, "windows": {}},
+        )
+        obs_id = row["observation_id"]
+        window = group["windows"].setdefault(
+            obs_id,
+            {
+                "observation": None,
+                "period_start": row["obs_period_start"],
+                "period_end": row["obs_period_end"],
+                "source": row["obs_source"],
+                "evidence_class": row["obs_evidence_class"] or None,
+                "joules": 0.0,
+                "spans": set(),
+                "traces": set(),
+                "allocations": 0,
+                "run_ids": set(),
+                "target_bases": set(),
+                "quality_grades": set(),
+            },
+        )
+        if window["observation"] is None:
+            window["observation"] = MeasurementObservation.model_validate_json(row["obs_payload"])
+        window["joules"] += record.allocated_joules
+        window["spans"].add(record.span_id)
+        window["traces"].add(record.trace_id)
+        window["allocations"] += 1
+        window["run_ids"].add(row["run_id"])
+        window["target_bases"].add(record.target_basis.value)
+        window["quality_grades"].add(record.quality.grade.value)
+        group["joules"] += record.allocated_joules
+        group["spans"].add(record.span_id)
+        group["traces"].add(record.trace_id)
+        group["allocations"] += 1
+
+    services_out: list[dict[str, Any]] = []
+    policy_alloc_totals: dict[str, float] = defaultdict(float)
+    policy_services: dict[str, set[str]] = defaultdict(set)
+    policy_spans: dict[str, set[str]] = defaultdict(set)
+    policy_alloc_counts: dict[str, int] = defaultdict(int)
+    policy_window_obs: dict[str, set[str]] = defaultdict(set)
+    for (svc, pid), group in groups.items():
+        provenance = provenance_by_policy[pid]
+        windows_out: list[dict[str, Any]] = []
+        incomplete_windows = 0
+        for obs_id, w in group["windows"].items():
+            obs = w["observation"]
+            energy = _joules_from_observation(obs) if obs is not None else 0.0
+            obs_alloc_total = whole_alloc.get(obs_id, 0.0)
+            unattr_row = unattr_by_obs.get(obs_id)
+            unattr_joules = float(unattr_row["joules"]) if unattr_row is not None else 0.0
+            matched = obs_alloc_total + unattr_joules
+            incomplete = unattr_joules > 0.0
+            if incomplete:
+                incomplete_windows += 1
+            windows_out.append(
+                {
+                    "observation_id": obs_id,
+                    "window_start": w["period_start"],
+                    "window_end": w["period_end"],
+                    "observation_source": w["source"],
+                    "observation_evidence_class": w["evidence_class"],
+                    "observation_energy_joules": energy,
+                    "observation_allocated_joules_total": obs_alloc_total,
+                    "unattributed_joules": unattr_joules,
+                    "conservation_ratio": (obs_alloc_total / matched) if matched > 0 else 0.0,
+                    "fully_attributed": (not incomplete) and obs_alloc_total > 0.0,
+                    "allocated_joules": w["joules"],
+                    "allocated_kwh": w["joules"] / 3_600_000.0,
+                    "share_fraction_of_observation": (w["joules"] / energy) if energy > 0 else 0.0,
+                    "spans": len(w["spans"]),
+                    "traces": len(w["traces"]),
+                    "allocations": w["allocations"],
+                    "run_ids": sorted(w["run_ids"]),
+                    "target_bases": sorted(w["target_bases"]),
+                    "quality_grades": sorted(w["quality_grades"]),
+                }
+            )
+        windows_out.sort(key=lambda x: (x["window_start"], x["window_end"], x["observation_id"]))
+        for w in windows_out:
+            policy_window_obs[pid].add(w["observation_id"])
+        services_out.append(
+            {
+                "service_name": svc,
+                "policy": pid,
+                "policy_version": provenance["policy_version"],
+                "policy_parameters": provenance["policy_parameters"],
+                "basis": provenance["basis"],
+                "evidence_class": "allocated",
+                "allocated_joules": group["joules"],
+                "allocated_kwh": group["joules"] / 3_600_000.0,
+                "spans": len(group["spans"]),
+                "traces": len(group["traces"]),
+                "allocations": group["allocations"],
+                "windows": windows_out,
+                "incomplete_windows": incomplete_windows,
+                "assumptions": provenance["assumptions"],
+                "limitations": provenance["limitations"],
+            }
+        )
+        policy_alloc_totals[pid] += group["joules"]
+        policy_services[pid].add(svc)
+        policy_spans[pid] |= group["spans"]
+        policy_alloc_counts[pid] += group["allocations"]
+    services_out.sort(key=lambda x: (-x["allocated_joules"], x["service_name"], x["policy"]))
+
+    for row in unattr_rows_list:
+        pid = row["policy"]
+        if pid not in provenance_by_policy:
+            provenance_by_policy[pid] = _policy_provenance(pid, version=row["policy_version"])
+        policy_window_obs[pid].add(row["observation_id"])
+
+    observations = db.all_observations(start=start, end=end)
+    obs_by_id = {o.observation_id: o for o in observations}
+    unattr_out: list[dict[str, Any]] = []
+    for row in unattr_rows_list:
+        obs = obs_by_id.get(row["observation_id"])
+        joules = float(row["joules"])
+        energy = _joules_from_observation(obs) if obs is not None else 0.0
+        unattr_out.append(
+            {
+                "observation_id": row["observation_id"],
+                "service_name": row["service_name"],
+                "window_start": row["window_start"],
+                "window_end": row["window_end"],
+                "unattributed_joules": joules,
+                "unattributed_kwh": joules / 3_600_000.0,
+                "observation_energy_joules": energy,
+                "observation_allocated_joules_total": whole_alloc.get(row["observation_id"], 0.0),
+                "run_id": row["run_id"],
+                "policy": row["policy"],
+                "policy_version": row["policy_version"],
+            }
+        )
+
+    allocated_obs_ids = {
+        row["observation_id"]
+        for row in db.conn.execute("SELECT DISTINCT observation_id FROM allocations").fetchall()
+    }
+    unattributed_obs_ids = {
+        row["observation_id"]
+        for row in db.conn.execute("SELECT DISTINCT observation_id FROM allocation_unattributed").fetchall()
+    }
+    unallocated: list[dict[str, Any]] = []
+    for o in observations:
+        if (
+            o.measurement_type not in (MeasurementType.energy, MeasurementType.power)
+            or o.normalized_value <= 0
+        ):
+            continue
+        if o.observation_id in allocated_obs_ids or o.observation_id in unattributed_obs_ids:
+            continue
+        label = o.target.service_name or o.target.label()
+        if service and label != service:
+            continue
+        unallocated.append(
+            {
+                "observation_id": o.observation_id,
+                "service_name": label,
+                "source": o.source,
+                "window_start": o.period_start.isoformat(),
+                "window_end": o.period_end.isoformat(),
+                "observation_evidence_class": (o.evidence_class.value if o.evidence_class else None),
+                "observation_energy_joules": _joules_from_observation(o),
+                "reason": (
+                    "no current allocation shares or unattributed slice: run an allocation, or the "
+                    "observation was skipped (for example as an overlapping window for the same target)"
+                ),
+            }
+        )
+    unallocated.sort(key=lambda x: (x["window_start"], x["observation_id"]))
+
+    all_policies = sorted(provenance_by_policy)
+    unattr_totals: dict[str, float] = defaultdict(float)
+    unattr_incomplete: dict[str, set[str]] = defaultdict(set)
+    for row in unattr_rows_list:
+        unattr_totals[row["policy"]] += float(row["joules"])
+        unattr_incomplete[row["policy"]].add(row["observation_id"])
+
+    totals_out: list[dict[str, Any]] = []
+    for pid in all_policies:
+        provenance = provenance_by_policy[pid]
+        allocated = policy_alloc_totals.get(pid, 0.0)
+        unattributed = unattr_totals.get(pid, 0.0)
+        matched = allocated + unattributed
+        incomplete_obs = unattr_incomplete.get(pid, set())
+        totals_out.append(
+            {
+                "policy": pid,
+                "policy_version": provenance["policy_version"],
+                "policy_parameters": provenance["policy_parameters"],
+                "basis": provenance["basis"],
+                "allocated_joules": allocated,
+                "allocated_kwh": allocated / 3_600_000.0,
+                "unattributed_joules": unattributed,
+                "unattributed_kwh": unattributed / 3_600_000.0,
+                "matched_observation_joules": matched,
+                "conservation_ratio": (allocated / matched) if matched > 0 else 0.0,
+                "services": len(policy_services.get(pid, set())),
+                "spans": len(policy_spans.get(pid, set())),
+                "allocations": policy_alloc_counts.get(pid, 0),
+                "windows": len(policy_window_obs.get(pid, set()) | incomplete_obs),
+                "incomplete_windows": len(incomplete_obs),
+            }
+        )
+
+    return {
+        "scope": scope,
+        "evidence_class": "allocated",
+        "note": note,
+        "mixed_policies": len(all_policies) > 1,
+        "policies": [provenance_by_policy[pid] for pid in all_policies],
+        "totals_by_policy": totals_out,
+        "services": services_out,
+        "unattributed": unattr_out,
+        "unallocated_observations": unallocated,
+    }
 
 
 # ---------------------------------------------------------------------------

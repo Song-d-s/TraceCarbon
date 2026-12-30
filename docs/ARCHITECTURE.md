@@ -60,7 +60,7 @@ live in pure modules.
 | Demo | `demo.py` | Deterministic synthetic dataset, guarded seeding/reset |
 | Service | `service.py` | Orchestration used by both CLI and API; overview, traces, allocations |
 | API | `api/app.py` | FastAPI factory, routes, validation, static UI mount, security headers |
-| CLI | `cli.py` | `serve`, `import`, `fetch kepler`, `correlate`, `allocate`, `sci calculate`, `adapters`, `demo`, `status` |
+| CLI | `cli.py` | `serve`, `import`, `fetch kepler`, `correlate`, `allocate`, `allocations`, `sci calculate`, `adapters`, `demo`, `status` |
 | Web UI | `apps/web` | React + TypeScript + Vite SPA |
 | Demo service | `apps/demo-service` | OTel-instrumented FastAPI service that exports OTLP/HTTP spans |
 
@@ -93,7 +93,11 @@ live in pure modules.
    `cpu-time-weighted/v1`) over observations and spans in the requested window. Current
    allocation shares for every touched observation are replaced transactionally regardless
    of the policy that produced them, so switching policy never double counts; runs from
-   earlier executions stay in run history, and unattributed energy is recorded in the run.
+   earlier executions stay in run history, and unattributed energy is recorded in the run
+   and mirrored in the current-state `allocation_unattributed` table. `tracecarbon
+   allocations` / `GET /api/v1/allocations/by-service` read current shares and
+   unattributed slices without running anything, grouped by service, policy and
+   observation window.
 5. **SCI.** `POST /api/v1/sci/calculate` or `tracecarbon sci calculate` evaluates the SCI
    formula over explicit inputs, stores the report, and optionally exports Markdown or
    JSON. Missing inputs yield an incomplete report with no result.
@@ -119,6 +123,7 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 | GET | `/api/v1/allocations` | Paginated allocation records (filter by trace, span, service, run, policy) |
 | GET | `/api/v1/allocations/runs` | Recent allocation runs |
 | GET | `/api/v1/allocations/summary` | Allocated totals for a trace/service/span scope |
+| GET | `/api/v1/allocations/by-service` | Read-only per-service breakdown of current shares by policy and observation window, with unattributed energy, conservation and unallocated observations (filters: `service`, `policy`, `start`, `end`) |
 | GET | `/api/v1/allocations/{allocation_id}` | One stored allocation record (404 if unknown) |
 | POST | `/api/v1/sci/calculate` | Validate, calculate and store an SCI report (201) |
 | GET | `/api/v1/sci/reports` | Paginated stored reports |
@@ -143,8 +148,9 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 
 Single SQLite file (default `data/tracecarbon.db`, override `TRACECARBON_DB` or
 `--db`). WAL journal mode, `synchronous=NORMAL`. Migrations are numbered tuples applied
-in order in a transaction; v1 creates six tables. The API opens a short-lived `Database`
-per request. See [DATA_MODEL.md](DATA_MODEL.md).
+in order in a transaction; v1 creates the core tables and v2 adds `allocation_unattributed`
+(backfilled from run history). The API opens a short-lived `Database` per request. See
+[DATA_MODEL.md](DATA_MODEL.md).
 
 ## Web UI
 

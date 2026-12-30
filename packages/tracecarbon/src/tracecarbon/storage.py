@@ -20,6 +20,7 @@ from .schemas import (
     MeasurementObservation,
     SCIReport,
     SpanRecord,
+    UnattributedSlice,
 )
 
 MIGRATIONS: list[tuple[int, str, str]] = [
@@ -125,6 +126,25 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX IF NOT EXISTS idx_sci_created ON sci_reports(created_at);
         """,
     ),
+    (
+        2,
+        "current allocation_unattributed state per observation (backfilled from run history)",
+        """
+        CREATE TABLE IF NOT EXISTS allocation_unattributed (
+            observation_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            policy TEXT NOT NULL,
+            policy_version TEXT NOT NULL,
+            service_name TEXT NOT NULL,
+            window_start TEXT NOT NULL,
+            window_end TEXT NOT NULL,
+            joules REAL NOT NULL,
+            payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_alloc_unattr_run ON allocation_unattributed(run_id);
+        CREATE INDEX IF NOT EXISTS idx_alloc_unattr_policy ON allocation_unattributed(policy);
+        """,
+    ),
 ]
 
 
@@ -176,12 +196,64 @@ class Database:
                 continue
             with self.conn:
                 self.conn.executescript(sql)
+                if version == 2:
+                    self._backfill_current_unattributed()
                 self.conn.execute(
                     "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
                     (version, name, _iso_now()),
                 )
             applied_now.append(version)
         return applied_now
+
+    def _backfill_current_unattributed(self) -> None:
+        """One-time v1 -> v2 backfill of current unattributed slices from stored run history.
+
+        If an observation still has current allocation rows, only the run that produced
+        those rows may contribute its unattributed slice. An observation with no current
+        rows takes the slice from the most recent run that recorded one.
+        """
+        current_run: dict[str, str] = {}
+        for row in self.conn.execute("SELECT DISTINCT observation_id, run_id FROM allocations").fetchall():
+            current_run.setdefault(row["observation_id"], row["run_id"])
+        current_unattr: dict[str, tuple[str, str, str, str]] = {}
+        runs = self.conn.execute(
+            "SELECT run_id, policy, payload FROM allocation_runs ORDER BY created_at ASC, rowid ASC"
+        ).fetchall()
+        for row in runs:
+            run = AllocationRun.model_validate_json(row["payload"])
+            for u in run.unattributed:
+                if u.joules <= 0:
+                    continue
+                expected_run = current_run.get(u.observation_id)
+                if expected_run is not None and expected_run != run.run_id:
+                    continue
+                current_unattr[u.observation_id] = (
+                    row["run_id"],
+                    row["policy"],
+                    run.policy_version,
+                    u.model_dump_json(),
+                )
+        for obs_id, (run_id, policy, policy_version, payload_json) in current_unattr.items():
+            u = UnattributedSlice.model_validate_json(payload_json)
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO allocation_unattributed(
+                    observation_id, run_id, policy, policy_version, service_name, window_start,
+                    window_end, joules, payload
+                ) VALUES (?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    obs_id,
+                    run_id,
+                    policy,
+                    policy_version,
+                    u.service_name,
+                    _iso(u.start),
+                    _iso(u.end),
+                    u.joules,
+                    payload_json,
+                ),
+            )
 
     # ------------------------------------------------------------------ spans
     def insert_spans(self, spans: Iterable[SpanRecord]) -> int:
@@ -406,6 +478,10 @@ class Database:
                     f"DELETE FROM allocations WHERE observation_id IN ({placeholders})",
                     list(observation_ids),
                 )
+                self.conn.execute(
+                    f"DELETE FROM allocation_unattributed WHERE observation_id IN ({placeholders})",
+                    list(observation_ids),
+                )
             for r in records:
                 self.conn.execute(
                     """
@@ -436,6 +512,26 @@ class Database:
                         r.engine_version,
                         _iso(r.computed_at),
                         r.model_dump_json(),
+                    ),
+                )
+            for u in run.unattributed:
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO allocation_unattributed(
+                        observation_id, run_id, policy, policy_version, service_name, window_start,
+                        window_end, joules, payload
+                    ) VALUES (?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        u.observation_id,
+                        run.run_id,
+                        run.policy,
+                        run.policy_version,
+                        u.service_name,
+                        _iso(u.start),
+                        _iso(u.end),
+                        u.joules,
+                        u.model_dump_json(),
                     ),
                 )
             self.conn.execute(

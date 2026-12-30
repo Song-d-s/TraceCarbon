@@ -387,7 +387,14 @@ def _generate_spans(start: datetime, windows: int, window_minutes: int, seed: in
 def clear_demo_data(db: Database) -> None:
     """Delete all telemetry and derived data (schema is kept)."""
     with db.conn:
-        for table in ("allocations", "allocation_runs", "sci_reports", "observations", "spans"):
+        for table in (
+            "allocations",
+            "allocation_unattributed",
+            "allocation_runs",
+            "sci_reports",
+            "observations",
+            "spans",
+        ):
             db.conn.execute(f"DELETE FROM {table}")
 
 

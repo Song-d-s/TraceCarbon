@@ -96,9 +96,16 @@ def test_reseeding_without_reset_refuses_to_destroy_data(db):
 def test_clear_demo_data_removes_all_rows_but_keeps_schema(db):
     seed_demo(db, now=NOW, windows=2, window_minutes=2, seed=42)
     clear_demo_data(db)
-    for table in ("spans", "observations", "allocations", "allocation_runs", "sci_reports"):
+    for table in (
+        "spans",
+        "observations",
+        "allocations",
+        "allocation_unattributed",
+        "allocation_runs",
+        "sci_reports",
+    ):
         assert db.conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"] == 0
-    assert db.schema_version() == 1
+    assert db.schema_version() == 2
 
 
 def test_invalid_windows_are_rejected(db):

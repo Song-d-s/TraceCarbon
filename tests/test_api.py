@@ -71,7 +71,7 @@ def test_health_reports_versions_and_storage(client):
     assert body["status"] == "ok"
     assert body["api_version"] == "v1"
     assert body["schema_version"] == "1.0"
-    assert body["storage"]["schema_version"] == 1
+    assert body["storage"]["schema_version"] == 2
     assert body["storage"]["spans"] == 0
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Cache-Control"] == "no-store"
@@ -376,6 +376,55 @@ def test_allocations_listing_runs_and_summary(seeded_client):
     empty = seeded_client.get("/api/v1/allocations/summary?service=nonexistent").json()
     assert empty["allocated_joules"] == 0.0
     assert "No allocation records" in empty["note"]
+
+
+def test_allocations_by_service_breakdown_and_filters(seeded_client):
+    response = seeded_client.get("/api/v1/allocations/by-service")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["evidence_class"] == "allocated"
+    assert body["mixed_policies"] is False
+    assert body["policies"][0]["policy"] == "concurrent-equal-share/v1"
+    assert body["scope"] == {
+        "start": None,
+        "end": None,
+        "service_name": None,
+        "policy": None,
+    }
+    assert body["totals_by_policy"][0]["allocated_joules"] > 0
+    services = body["services"]
+    assert services and all(s["evidence_class"] == "allocated" for s in services)
+    assert any(s["service_name"] == "storefront" for s in services)
+    assert any(w["observation_id"] for s in services for w in s["windows"])
+    assert body["unattributed"]
+    assert body["totals_by_policy"][0]["unattributed_joules"] > 0
+
+    only_storefront = seeded_client.get("/api/v1/allocations/by-service?service=storefront").json()
+    assert {s["service_name"] for s in only_storefront["services"]} == {"storefront"}
+    assert only_storefront["scope"]["service_name"] == "storefront"
+    assert all(u["service_name"] == "storefront" for u in only_storefront["unattributed"])
+
+    weighted_filter = seeded_client.get("/api/v1/allocations/by-service?policy=cpu-time-weighted/v1").json()
+    assert weighted_filter["services"] == []
+    assert weighted_filter["totals_by_policy"] == []
+    assert weighted_filter["unattributed"] == []
+
+    window = seeded_client.get(
+        "/api/v1/allocations/by-service?start=2020-01-01T00:00:00Z&end=2020-01-02T00:00:00Z"
+    ).json()
+    assert window["services"] == []
+    assert window["unattributed"] == []
+    assert window["totals_by_policy"] == []
+
+    unknown = seeded_client.get("/api/v1/allocations/by-service?policy=magic-ai-v2")
+    assert unknown.status_code == 422
+    assert "unknown allocation policy" in unknown.json()["detail"]
+    inverted = seeded_client.get(
+        "/api/v1/allocations/by-service?start=2026-03-01T13:00:00Z&end=2026-03-01T12:00:00Z"
+    )
+    assert inverted.status_code == 422
+    assert "end must be later than start" in inverted.json()["detail"]
+    assert seeded_client.get("/api/v1/allocations/by-service?start=nope").status_code == 422
 
 
 def test_allocation_run_endpoint_recomputes_window(seeded_client):

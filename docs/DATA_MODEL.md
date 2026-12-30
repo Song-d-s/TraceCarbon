@@ -1,6 +1,6 @@
 # Data Model
 
-Schema version string: `1.0` (`SCHEMA_VERSION`). Database migration version: `1`.
+Schema version string: `1.0` (`SCHEMA_VERSION`). Database migration version: `2`.
 Both are exposed by `/api/v1/health`. Models use Pydantic v2 with `extra="forbid"`.
 
 ## Entity map
@@ -52,9 +52,22 @@ erDiagram
         text created_at
         text payload
     }
+    ALLOCATION_UNATTRIBUTED {
+        text observation_id PK
+        text run_id
+        text policy
+        text policy_version
+        text service_name
+        text window_start
+        text window_end
+        real joules
+        text payload
+    }
     SPANS ||--o{ ALLOCATIONS : "span_id"
     OBSERVATIONS ||--o{ ALLOCATIONS : "observation_id"
     ALLOCATION_RUNS ||--o{ ALLOCATIONS : "run_id"
+    OBSERVATIONS ||--o| ALLOCATION_UNATTRIBUTED : "observation_id"
+    ALLOCATION_RUNS ||--o{ ALLOCATION_UNATTRIBUTED : "run_id"
 ```
 
 Relationships are logical (by id and query); SQLite foreign keys are enabled but the
@@ -145,6 +158,22 @@ always come from its latest run; filter records by `policy` to inspect a specifi
 
 Indexes: `trace_id`, `span_id`, `service_name`, `run_id`, `observation_id`.
 
+## `allocation_unattributed` (migration 2)
+
+Current-state projection of the unattributed slices from the latest run that touched each
+observation. One row per observation at most (`observation_id` PK): `run_id`, `policy`,
+`policy_version`, `service_name` (the observation target's service label), `window_start`,
+`window_end`, `joules` and the full `UnattributedSlice` JSON in `payload`. Indexes:
+`run_id`, `policy`.
+
+`Database.replace_allocations` deletes rows for every touched observation id and inserts
+the run's unattributed slices in the same transaction as `allocations`, so a run can never
+leave a stale unattributed slice from another policy or an earlier run. `allocation_runs`
+remains the append-only history. Migration v2 backfills this table from stored run
+payloads: an observation that still has current allocation rows takes its slice only from
+the run that produced those rows; an observation with no current rows takes the slice from
+the most recent run that recorded one.
+
 ## `sci_reports`
 
 `report_id` is `sci_<uuid hex>`; `status` is `complete` or `incomplete`; `result_value` is
@@ -172,6 +201,7 @@ clearly separate from stored evidence and change when new spans or observations 
 | `GET /api/v1/measurements/{observation_id}` | `coverage` | Windows of the same source, measurement type and exact target JSON are merged as half-open intervals. Gaps are reported only *between* the first and last stored window; nothing is claimed before or after them. `missing_intervals` is capped at 20 with `missing_intervals_total` and `missing_intervals_truncated` |
 | `GET /api/v1/measurements/{observation_id}` | `correlation` | Spans currently matching this observation under the correlation rules, grouped into up to 20 recent traces (`traces_truncated`); spans for which this observation is only an ambiguous candidate are counted separately (`ambiguous_spans`) |
 | `GET /api/v1/allocations/{allocation_id}` | — | Returns one stored `AllocationRecord`; `404` when unknown |
+| `GET /api/v1/allocations/by-service` | `services`, `unattributed`, `unallocated_observations`, `totals_by_policy`, `policies` | Read-only grouping of current shares by `(service, policy)` and observation window; unattributed energy from `allocation_unattributed`; conservation per policy; never summed across policies or overlapping observation windows |
 
 The underlying tables (`observations`, `allocations`, `sci_reports`, …) never contain
 these projections.
@@ -191,7 +221,7 @@ Unknown units and dimension mismatches raise validation errors (API `422`).
 
 * Spans: primary key `span_id`, `INSERT OR IGNORE`.
 * Observations: deterministic `observation_id`.
-* Allocation: delete rows for touched observation ids + insert new rows + insert run in a
-  single transaction.
+* Allocation: delete rows for touched observation ids (shares and current unattributed
+  slices) + insert new rows + insert run in a single transaction.
 * SCI: `report_sha256` over canonical content; every calculation stores a new report id
   with the same hash for identical inputs.

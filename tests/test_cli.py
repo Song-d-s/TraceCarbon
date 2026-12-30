@@ -50,7 +50,7 @@ def test_demo_seed_status_allocate_correlate_flow(tmp_path, capsys):
     code, out, _ = run_cli(capsys, "status", "--db", db)
     status = json.loads(out)
     assert status["version"] == __version__
-    assert status["schema_version"] == 1
+    assert status["schema_version"] == 2
     assert status["spans"] == seeded["spans"]
     assert status["observations"] == seeded["observations"]
     assert status["sci_reports"] == 2
@@ -123,6 +123,62 @@ def test_allocate_policy_selection_and_unknown_policy(tmp_path, capsys):
     # argparse wraps long policy ids at the hyphen, so check the two halves separately.
     assert "cpu-" in help_text and "time-weighted/v1" in help_text
     assert "concurrent-equal-share/v1" in help_text
+
+
+def test_allocations_command_breakdown_and_filters(tmp_path, capsys):
+    db = str(tmp_path / "breakdown.db")
+    code, _, _ = run_cli(
+        capsys,
+        "demo",
+        "seed",
+        "--db",
+        db,
+        "--windows",
+        "2",
+        "--window-minutes",
+        "2",
+        "--now",
+        "2026-03-01T12:00:00Z",
+        "--seed",
+        "7",
+    )
+    assert code == 0
+
+    code, out, err = run_cli(capsys, "allocations", "--db", db)
+    assert code == 0 and err == ""
+    body = json.loads(out)
+    assert body["evidence_class"] == "allocated"
+    assert body["services"] and body["totals_by_policy"]
+    assert body["policies"][0]["policy"] == "concurrent-equal-share/v1"
+
+    code, out, _ = run_cli(capsys, "allocations", "--db", db, "--service", "storefront")
+    assert code == 0
+    filtered = json.loads(out)
+    assert {s["service_name"] for s in filtered["services"]} == {"storefront"}
+
+    code, out, _ = run_cli(capsys, "allocations", "--db", db, "--policy", "concurrent-equal-share/v1")
+    assert code == 0
+    assert json.loads(out)["mixed_policies"] is False
+    code, out, _ = run_cli(capsys, "allocations", "--db", db, "--policy", "cpu-time-weighted/v1")
+    assert code == 0
+    assert json.loads(out)["services"] == []
+
+    code, out, err = run_cli(capsys, "allocations", "--db", db, "--policy", "magic-ai-v2")
+    assert code == 2 and out == ""
+    assert "unknown allocation policy" in err
+
+    code, out, err = run_cli(
+        capsys,
+        "allocations",
+        "--db",
+        db,
+        "--start",
+        "2026-03-01T13:00:00Z",
+        "--end",
+        "2026-03-01T12:00:00Z",
+    )
+    assert code == 2 and out == ""
+    assert "--end must be later than --start" in err
 
 
 def test_adapters_command_lists_registry(capsys):

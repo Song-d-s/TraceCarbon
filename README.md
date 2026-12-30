@@ -165,6 +165,10 @@ tracecarbon correlate --db data/examples.db
 tracecarbon allocate --db data/examples.db
 # Optional: choose a different versioned policy (default: concurrent-equal-share/v1)
 tracecarbon allocate --db data/examples.db --policy cpu-time-weighted/v1
+
+# Read-only per-service breakdown across observation windows (filterable)
+tracecarbon allocations --db data/examples.db
+tracecarbon allocations --db data/examples.db --service storefront --policy concurrent-equal-share/v1
 ```
 
 Imports are idempotent (deterministic observation ids), capped at 25 MiB
@@ -230,6 +234,15 @@ so switching policy never double counts. Records carry `policy`, `policy_paramet
 `inputs.span_weight` and `inputs.span_weight_source`. An unknown policy is refused (API
 422, CLI exit 2). See [docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md) §4.
 
+`tracecarbon allocations` and `GET /api/v1/allocations/by-service` give a read-only
+per-service view of the **current** shares grouped by policy and observation window, with
+each window's full observation bounds, allocated/unattributed joules, conservation ratio,
+run ids and policy parameters. Totals are kept separate per policy and are never summed
+across policies, and `--start`/`--end` (`start`/`end`) select overlapping observation
+windows while reporting each window's full bounds. Unattributed energy stays at the
+observation level, and observations with allocatable energy but no current shares or
+unattributed slice are listed explicitly under `unallocated_observations`.
+
 ### SCI workspace
 
 The implementation follows the GSF **Software Carbon Intensity Specification v1.1.0**
@@ -275,7 +288,8 @@ are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
 `traces/{trace_id}`, `measurements`, `measurements/{observation_id}`,
 `correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
-`allocations/summary`, `allocations/{allocation_id}`, `allocation-policies`, `import`,
+`allocations/summary`, `allocations/by-service`, `allocations/{allocation_id}`,
+`allocation-policies`, `import`,
 `fetch/kepler`,
 `sci/calculate`, `sci/reports`, `sci/reports/{report_id}`,
 `sci/reports/{report_id}/export`. OTLP/HTTP is
@@ -286,7 +300,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 241 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 251 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -351,6 +365,14 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
   imported window will be shifted and may not correlate with traces.
 - The browser check is verified on Microsoft Edge, Playwright Chromium and Playwright
   Firefox. Safari/WebKit is not exercised by the scripted check.
+- The per-service breakdown reports current stored shares only. It groups by policy and
+  observation window, never sums different policies or overlapping observation windows
+  together, and treats a date-range filter as selecting overlapping windows whose full
+  observation bounds are reported. Unattributed energy belongs to its observation, not
+  to a service; rows in `unattributed` carry the observation target's service label only
+  as a grouping hint.
+- Database migration v2 adds a current-state `allocation_unattributed` table backfilled
+  from existing run history; the append-only `allocation_runs` history is unchanged.
 
 ## Roadmap
 
@@ -361,11 +383,13 @@ Priorities, not promises or dates. The current state and open risks are in
   and Firefox, and locally on Edge. A Scaphandre Prometheus-snapshot adapter and a Kepler
   Prometheus fetcher are available; live querying for Scaphandre is not built in. The
   versioned allocation policy registry ships `concurrent-equal-share/v1` (default) and
-  `cpu-time-weighted/v1` with API listing and CLI/API selection; the web UI has no policy
-  selector yet.
-* **Next (v0.2):** per-service multi-window allocation summaries; optional token/auth for
-  the API; CSV export of observations and allocations; operator retention tooling (prune
-  by age) so deletion does not require SQLite commands.
+  `cpu-time-weighted/v1` with API listing and CLI/API selection; per-service multi-window
+  allocation breakdown (`tracecarbon allocations`, `GET /api/v1/allocations/by-service`)
+  with policy provenance, unattributed energy and explicit unallocated observations; the
+  web UI has no policy selector or breakdown screen yet.
+* **Next (v0.2):** optional token/auth for the API; CSV export of observations and
+  allocations; operator retention tooling (prune by age) so deletion does not require
+  SQLite commands.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
   separate from measurement evidence.

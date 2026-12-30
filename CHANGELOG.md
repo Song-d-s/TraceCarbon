@@ -8,6 +8,25 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Per-service multi-window allocation breakdown (v0.2).** Read-only
+  `service.allocation_by_service`, exposed as `GET /api/v1/allocations/by-service`
+  (filters `service`, `policy`, `start`, `end`) and `tracecarbon allocations`. It groups the
+  **current** stored shares by `(service, policy)` and observation window, reporting per
+  window the full observation bounds, allocated joules/kWh, observation energy, share
+  fraction, unattributed joules, conservation ratio, `fully_attributed`, run ids, target
+  bases and quality grades, plus per-window and per-service policy provenance/parameters.
+  Totals are kept separate per policy (`totals_by_policy`, `mixed_policies`) and never
+  summed across policies; unattributed energy is listed at the observation level under
+  `unattributed`; allocatable observations with neither current shares nor a current
+  unattributed slice appear under `unallocated_observations`; date-range filters select
+  overlapping observation windows while reporting their full bounds. Added SQLite
+  migration v2 with a current-state `allocation_unattributed` table maintained
+  transactionally by `Database.replace_allocations` (so reruns leave no stale slice) and
+  backfilled from stored run history on upgrade (observations with current shares take the
+  slice only from the run that produced them). Unknown policy or inverted window is API
+  `422` / CLI exit `2`. CLI output is JSON with `evidence_class: "allocated"` and a `note`
+  explaining it is a summary of policy results, not measurements. Documented in
+  [docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md) §4 and ADR-016.
 * **Pluggable allocation policies (v0.2).** A versioned policy registry in
   `tracecarbon.allocation` with frozen `AllocationPolicy` entries, `register_policy`,
   `get_policy`, `allocation_policies` and `policy_registry_info`. The default remains
@@ -103,6 +122,11 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Changed
 
+* **Database migration v2.** `allocations` stays the current-share table; a new
+  `allocation_unattributed` table stores the current unattributed slice per observation.
+  `Database.replace_allocations` clears stale slices for touched observations; existing v1
+  databases are upgraded and backfilled on `migrate()`. `clear_demo_data` also clears the
+  new table. `/api/v1/health` storage now reports `schema_version: 2`.
 * **Allocation replacement is policy-independent.** `Database.replace_allocations` now
   deletes the current allocation rows for every observation a run touches, regardless of
   which policy produced them, so switching policy (for example from
@@ -121,6 +145,13 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Multi-window allocation breakdown pass, 2026-12-30: local **251 Python tests passed**,
+  95.72 % coverage, ruff check/format (`41 files already formatted`) and mypy clean. New
+  tests cover per-service/per-window sums and conservation, mixed policies after a partial
+  rerun (separate rows and totals, filtered queries, full rerun replacement), overlapping
+  and unallocated observations, window/service/policy filters and empty windows, v1 → v2
+  migration and backfill, stale unattributed slice cleanup on rerun, API route/filters and
+  422s, and CLI `allocations` output/filters/exit codes. The web UI was not changed.
 * Allocation-policy pass, 2026-12-30: local **241 Python tests passed**, 95.61 % coverage,
   ruff check/format and mypy clean. Tests cover registry metadata, weighted split
   arithmetic with the CPU-time attribute and the duration proxy, invalid attribute

@@ -22,6 +22,7 @@ from .fetch import (
 )
 from .schemas import SCICalculationRequest
 from .service import (
+    allocation_by_service,
     correlation_summary,
     create_sci_report,
     import_kepler_fetch,
@@ -249,6 +250,30 @@ def cmd_allocate(args: argparse.Namespace) -> int:
     finally:
         db.close()
     print(_json({"run": run.model_dump(mode="json"), "records_stored": len(records)}))
+    return 0
+
+
+def cmd_allocations(args: argparse.Namespace) -> int:
+    start = _dt(args.start, "--start")
+    end = _dt(args.end, "--end")
+    if start is not None and end is not None and end <= start:
+        print("error: --end must be later than --start", file=sys.stderr)
+        return 2
+    db = _open_db(args.db)
+    try:
+        payload = allocation_by_service(
+            db,
+            start=start,
+            end=end,
+            service=args.service,
+            policy=args.policy,
+        )
+    except AllocationPolicyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        db.close()
+    print(_json(payload))
     return 0
 
 
@@ -484,6 +509,20 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"allocation policy id (default: {DEFAULT_POLICY_ID}; supported: {policy_ids})",
     )
     p_alloc.set_defaults(func=cmd_allocate)
+
+    p_allocs = sub.add_parser(
+        "allocations",
+        help="Show current allocation shares per service and observation window (read-only)",
+    )
+    _common_db(p_allocs)
+    p_allocs.add_argument("--start", help="ISO-8601 lower bound; selects overlapping observation windows")
+    p_allocs.add_argument("--end", help="ISO-8601 upper bound; selects overlapping observation windows")
+    p_allocs.add_argument("--service", help="Only show shares for this service name")
+    p_allocs.add_argument(
+        "--policy",
+        help=f"Only show shares from this policy id (supported: {policy_ids})",
+    )
+    p_allocs.set_defaults(func=cmd_allocations)
 
     p_sci = sub.add_parser("sci", help="SCI calculation")
     sci_sub = p_sci.add_subparsers(dest="sci_command", required=True)

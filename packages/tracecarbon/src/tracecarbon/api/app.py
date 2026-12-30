@@ -41,6 +41,7 @@ from ..schemas import (
 from ..sci import report_to_markdown
 from ..service import (
     adapters_payload,
+    allocation_by_service,
     allocation_policies_payload,
     allocation_summary,
     correlation_summary,
@@ -454,6 +455,25 @@ def create_app(
         return allocation_summary(
             db, trace_id=trace_id or None, service=service or None, span_id=span_id or None
         )
+
+    @app.get(
+        "/api/v1/allocations/by-service",
+        tags=["allocations"],
+        summary="Per-service allocation breakdown across observation windows (read-only)",
+    )
+    def get_allocations_by_service(
+        db: DbDep,
+        window: WindowDep,
+        service: str | None = None,
+        policy: str | None = None,
+    ) -> dict[str, Any]:
+        start, end = window
+        try:
+            return allocation_by_service(
+                db, start=start, end=end, service=service or None, policy=policy or None
+            )
+        except ValueError as exc:  # unknown policy or inverted window
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/v1/allocations/{allocation_id}", tags=["allocations"], summary="One allocation record")
     def get_allocation(db: DbDep, allocation_id: str) -> dict[str, Any]:
