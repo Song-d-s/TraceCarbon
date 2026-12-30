@@ -133,6 +133,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 * GitHub Actions run `52699985657` (commit `a899a4a`, including `7143614`): all six jobs
   green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke
   test + Chromium/Firefox e2e); Dependency review skipped on push.
+* GitHub Actions run `52703365680` (commit `7c5bbb8`): all six jobs green on the first run
+  including the allocation policy registry and `cpu-time-weighted/v1` (Python
+  3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e); Dependency review skipped on push.
 * Real-tool validation, 2026-12-29/30: CodeCarbon 3.3.3 `emissions.csv` from a real tracked
   run imported as `estimated` (37.352441 J; timestamp fixed with `--utc-offset +05:30`);
   PowerJoular 2.0.0 official Windows build: system CSV imported 5 measured intervals, and the
