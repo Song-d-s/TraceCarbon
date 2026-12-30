@@ -81,6 +81,8 @@ Workflow runs observed through the GitHub API:
 | CI `52703365680` (commit `7c5bbb8`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the versioned allocation policy registry and `cpu-time-weighted/v1` |
 | CI `52703939111` (commit `fe98c91`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52703365680` |
 | CI `52709288911` (commit `73fc669`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the per-service multi-window allocation breakdown, migration v2 and `allocation_unattributed` |
+| CI `52709806054` (commit `ca6bbb6`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52709288911` |
+| CI `52714256098` (commit `2d22409`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including optional bearer-token API authentication and Compose/Collector/feeder/health-check forwarding |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -414,6 +416,12 @@ and `/v1/*`, plus Compose/Collector/feeder/health-check forwarding. Executed:
   `/openapi.json` (with `BearerAuth` scheme and top-level security only when enabled, never
   containing the token), invalid configuration raising `ValueError` before creating the
   database, and `tracecarbon serve` printing an error without the token value and exiting 2;
+* manual smoke test on a fresh database on port 8433 (the demo on 8420 was untouched):
+  missing token `401`, wrong token `401` (with `WWW-Authenticate: Bearer realm="TraceCarbon"`,
+  `nosniff`, `Cache-Control: no-store`), correct token `200`, `/docs` `200`, and the startup
+  banner reports that bearer-token authentication is enabled without printing the token;
+* GitHub Actions run `52714256098` (commit `2d22409`): all six jobs green, Dependency review
+  skipped on push;
 * not changed: the React UI has no token prompt, so its API calls receive `401` in token
   mode unless a reverse proxy injects the header; unauthenticated mode is unchanged.
 
@@ -616,12 +624,12 @@ Prometheus are recorded in §3 and are not part of the automated suite.
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 276 Python (96.02 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest run `52709288911`, commit `73fc669`; browser e2e first on `52498285690`) |
+| Unit, integration, UI tests pass | Met | 276 Python (96.02 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest run `52714256098`, commit `2d22409`; browser e2e first on `52498285690`) |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands, including `--utc-offset`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52709288911`, commit `73fc669`; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
+| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52714256098`, commit `2d22409`; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
 

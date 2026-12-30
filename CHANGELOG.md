@@ -173,6 +173,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `52714256098` (commit `2d22409`): all six jobs green (Python 3.11/3.12
+  on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e), Dependency review skipped on push. Records the optional bearer-token
+  API authentication pass and Compose/Collector/feeder/health-check forwarding.
 * Optional API authentication pass, 2026-12-30: local **276 Python tests passed** (25 new
   auth tests in `tests/test_auth.py`), ruff check/format and mypy clean. Tests cover token
   validation (empty/disabled, minimum length, whitespace/control/non-ASCII rejection),
