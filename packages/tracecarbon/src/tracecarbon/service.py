@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .adapters import AdapterError, ImportOptions, adapter_info
-from .allocation import allocate
+from .allocation import allocate, policy_registry_info
 from .correlation import correlate_span
 from .fetch import KeplerFetchResult
 from .schemas import (
@@ -32,6 +32,7 @@ from .storage import Database
 
 __all__ = [
     "ADAPTER_PARSERS",
+    "allocation_policies_payload",
     "allocation_summary",
     "correlation_summary",
     "import_kepler_fetch",
@@ -349,6 +350,7 @@ def allocation_summary(
             "allocations": 0,
             "observation_ids": [],
             "policy": ALLOCATION_POLICY_ID,
+            "policy_parameters": {},
             "basis": ALLOCATION_BASIS,
             "assumptions": [],
             "limitations": [],
@@ -370,6 +372,7 @@ def allocation_summary(
         "observation_ids": observation_ids,
         "run_ids": run_ids,
         "policy": sample.policy,
+        "policy_parameters": sample.policy_parameters,
         "basis": sample.basis,
         "assumptions": sample.assumptions,
         "limitations": sample.limitations,
@@ -746,7 +749,8 @@ def trace_detail(db: Database, trace_id: str) -> dict[str, Any] | None:
         },
         "allocated_joules_total": total_allocated,
         "allocated_note": (
-            "Allocated values are shares of an observation produced by the concurrent-equal-share policy. "
+            "Allocated values are shares of an observation produced by the "
+            f"{', '.join(sorted({a.policy for a in allocs})) or ALLOCATION_POLICY_ID} policy. "
             "They are not measurements of these spans. Because overlapping spans share energy, summing "
             "the per-span shares equals the energy allocated to the trace, not the sum of independent costs."
         ),
@@ -825,3 +829,7 @@ def make_identity_options(data: dict[str, Any]) -> ImportOptions:
 
 def adapters_payload() -> list[dict[str, Any]]:
     return adapter_info()
+
+
+def allocation_policies_payload() -> dict[str, Any]:
+    return policy_registry_info()

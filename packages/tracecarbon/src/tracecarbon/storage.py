@@ -396,12 +396,15 @@ class Database:
     def replace_allocations(
         self, observation_ids: list[str], records: list[AllocationRecord], run: AllocationRun
     ) -> None:
+        # Replace the current shares for every touched observation regardless of which policy
+        # produced them, so one observation never carries shares from two policies that would
+        # double count in totals. Allocation runs stay append-only history.
         with self.conn:
             if observation_ids:
                 placeholders = ",".join("?" * len(observation_ids))
                 self.conn.execute(
-                    f"DELETE FROM allocations WHERE policy = ? AND observation_id IN ({placeholders})",
-                    [run.policy, *observation_ids],
+                    f"DELETE FROM allocations WHERE observation_id IN ({placeholders})",
+                    list(observation_ids),
                 )
             for r in records:
                 self.conn.execute(

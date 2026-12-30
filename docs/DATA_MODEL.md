@@ -119,24 +119,29 @@ Indexes: `(period_start, period_end)`; `source`; `evidence_class`.
 |---|---|---|
 | `measured` | Direct reading from a hardware counter or platform telemetry | Kepler/PowerJoular power snapshot |
 | `estimated` | Derived by a model or from proxies, not directly measured | CodeCarbon row, generic JSON marked modelled |
-| `allocated` | A policy-produced share of an observation; only on `AllocationRecord` | Span share from `concurrent-equal-share/v1` |
+| `allocated` | A policy-produced share of an observation; only on `AllocationRecord` | Span share from `concurrent-equal-share/v1` or `cpu-time-weighted/v1` |
 | `synthetic` | Generated fixture, not a measurement of any real system | `synthetic.fixture` demo rows |
 
 ## `allocation_runs`
 
 One row per execution of an allocation policy. `payload` is the `AllocationRun` JSON:
 window, counts, matched energy, allocated total, unattributed total, conservation ratio,
-policy/version, engine version, warnings and a list of unattributed slices. Runs are an
-append-only audit history; a new run for the same observations replaces those
-observations' rows in `allocations` but does not delete old runs.
+policy/version, `policy_parameters` (effective parameters of the selected policy, `{}`
+for payloads stored before v0.2), engine version, warnings and a list of unattributed
+slices. Runs are an append-only audit history; a new run for the same observations
+replaces those observations' rows in `allocations` regardless of which policy produced
+them, but does not delete old runs.
 
 ## `allocations`
 
 One row per (observation, span) share. `evidence_class` is always `allocated`.
 `allocated_joules` is the sum of the slices assigned to that span. `payload` holds the
-full `AllocationRecord` including `inputs` (observation window, energy, active counts),
-`quality` (grade capped at `medium`), `assumptions`, `limitations`, `target_basis`, and
-`engine_version`.
+full `AllocationRecord` including `policy`, `policy_version`, `policy_parameters`
+(default `{}` for payloads stored before v0.2), `basis` (policy-specific), `inputs`
+(observation window, energy, active counts, and `span_weight` /
+`span_weight_source`), `quality` (grade capped at `medium`), `assumptions`,
+`limitations`, `target_basis`, and `engine_version`. Current shares for an observation
+always come from its latest run; filter records by `policy` to inspect a specific policy.
 
 Indexes: `trace_id`, `span_id`, `service_name`, `run_id`, `observation_id`.
 

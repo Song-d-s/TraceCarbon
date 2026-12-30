@@ -224,6 +224,8 @@ generates.
 ```powershell
 .\.venv\Scripts\tracecarbon.exe correlate --db data/examples.db
 .\.venv\Scripts\tracecarbon.exe allocate --db data/examples.db
+# Optional: rerun with the CPU-time-weighted policy (replaces the current shares)
+.\.venv\Scripts\tracecarbon.exe allocate --db data/examples.db --policy cpu-time-weighted/v1
 .\.venv\Scripts\tracecarbon.exe status --db data/examples.db
 ```
 
@@ -231,13 +233,21 @@ With the OTLP example trace, the Kepler snapshot and the generic JSON imported, 
 `ctr-storefront-01` between 12:00:00 and 12:00:10Z correlate. Allocation splits each
 observation window among the spans active in it; spans outside a window simply do not
 receive a share and any uncovered time is reported as `unattributed_joules_total` in the
-run.
+run. Both registered policies use the same sweep and conservation checks; the default
+`concurrent-equal-share/v1` divides each slice equally, while `cpu-time-weighted/v1`
+divides it by each span's `tracecarbon.cpu_time_ms` attribute when positive and finite,
+otherwise by its wall-clock duration in milliseconds as a documented CPU-time proxy.
+Unknown policy ids exit with code 2 and print the supported ids.
 
 Via HTTP:
 
 ```powershell
 curl.exe -s -X POST http://127.0.0.1:8420/api/v1/allocations/run `
   -H "Content-Type: application/json" -d "{}"
+curl.exe -s http://127.0.0.1:8420/api/v1/allocation-policies
+curl.exe -s -X POST http://127.0.0.1:8420/api/v1/allocations/run `
+  -H "Content-Type: application/json" -d "{\"policy\": \"cpu-time-weighted/v1\"}"
+curl.exe -s "http://127.0.0.1:8420/api/v1/allocations?policy=cpu-time-weighted/v1"
 curl.exe -s "http://127.0.0.1:8420/api/v1/traces?limit=5"
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/summary?service=storefront"
 # after reading the allocation_id from the run response:

@@ -163,6 +163,8 @@ tracecarbon import generic-json examples/generic/observations.json --db data/exa
 
 tracecarbon correlate --db data/examples.db
 tracecarbon allocate --db data/examples.db
+# Optional: choose a different versioned policy (default: concurrent-equal-share/v1)
+tracecarbon allocate --db data/examples.db --policy cpu-time-weighted/v1
 ```
 
 Imports are idempotent (deterministic observation ids), capped at 25 MiB
@@ -207,12 +209,26 @@ Correlation matches stored spans to observations by resource identity tier —
 strict container scoping: a container-scoped observation never falls back to host or
 service, and conflicting host identities are refused rather than guessed.
 
-The implemented policy is `concurrent-equal-share/v1`: for each half-open observation window
-`[start, end)`, its energy (power × duration) is divided equally among spans active in the
-window at the strongest matching identity tier. Overlapping windows for the same target are
-skipped and reported. Energy is conserved (`Σ allocated + unattributed = matched observation
-energy`), uncovered time stays explicitly unattributed, and every allocated share is capped
-at `medium` quality and labelled `allocated` — a policy assumption, not a measurement.
+Allocation policies are versioned and listed by `GET /api/v1/allocation-policies`:
+
+* `concurrent-equal-share/v1` (default): for each half-open observation window
+  `[start, end)`, its energy (power × duration) is divided equally among spans active in
+  the window at the strongest matching identity tier.
+* `cpu-time-weighted/v1`: the same sweep and eligibility, but each slice is divided in
+  proportion to a span's weight — the positive finite `tracecarbon.cpu_time_ms` attribute
+  in milliseconds when present, otherwise the span's wall-clock duration in milliseconds
+  as a documented CPU-time proxy. This is a model, not a measurement; weights are only
+  relative within one slice.
+
+Overlapping windows for the same target are skipped and reported. Energy is conserved
+(`Σ allocated + unattributed = matched observation energy`), uncovered time stays
+explicitly unattributed, and every allocated share is capped at `medium` quality and
+labelled `allocated` — a policy assumption, not a measurement. Select a policy with
+`tracecarbon allocate --policy <id>` or `POST /api/v1/allocations/run` `{"policy": "<id>"}`;
+a run replaces the current shares for the observations it touches (runs remain history),
+so switching policy never double counts. Records carry `policy`, `policy_parameters`,
+`inputs.span_weight` and `inputs.span_weight_source`. An unknown policy is refused (API
+422, CLI exit 2). See [docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md) §4.
 
 ### SCI workspace
 
@@ -259,7 +275,8 @@ are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
 `traces/{trace_id}`, `measurements`, `measurements/{observation_id}`,
 `correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
-`allocations/summary`, `allocations/{allocation_id}`, `import`, `fetch/kepler`,
+`allocations/summary`, `allocations/{allocation_id}`, `allocation-policies`, `import`,
+`fetch/kepler`,
 `sci/calculate`, `sci/reports`, `sci/reports/{report_id}`,
 `sci/reports/{report_id}/export`. OTLP/HTTP is
 received at `POST /v1/traces`; OpenAPI is served at `/openapi.json` and `/docs`. Measurement
@@ -269,7 +286,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 229 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 241 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -312,7 +329,10 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
   Use an authenticating reverse proxy if exposed.
 - Correlation and allocation are CPU-time/energy-only models based on trace timing and
   resource identity; they do not measure per-span hardware energy. GPU, memory, embodied
-  hardware and network energy are not modelled.
+  hardware and network energy are not modelled. `cpu-time-weighted/v1` divides a slice by
+  a span's self-reported `tracecarbon.cpu_time_ms` when present, otherwise by its
+  wall-clock duration as a CPU-time proxy; that weight is a model, not a measurement, and
+  matters only relatively within one slice.
 - `generic-json` trusts declared `method`/`direct_measurement` to classify evidence; it
   validates shape, not truthfulness. The same applies to SCI declarations.
 - GSF SCI-for-OpenTelemetry semantic conventions are a Pre-Draft and are not adopted as a
@@ -337,13 +357,15 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x):** browser e2e now runs in CI against the Compose stack in Chromium and
-  Firefox, and locally on Edge. A Scaphandre Prometheus-snapshot adapter and a Kepler
-  Prometheus fetcher are available; live querying for Scaphandre is not built in.
-* **Next (v0.2):** pluggable allocation policies (for example CPU-time weighted) behind the
-  same conservation checks; per-service multi-window allocation summaries; optional
-  token/auth for the API; CSV export of observations and allocations; operator retention
-  tooling (prune by age) so deletion does not require SQLite commands.
+* **Now (v0.1.x / v0.2):** browser e2e runs in CI against the Compose stack in Chromium
+  and Firefox, and locally on Edge. A Scaphandre Prometheus-snapshot adapter and a Kepler
+  Prometheus fetcher are available; live querying for Scaphandre is not built in. The
+  versioned allocation policy registry ships `concurrent-equal-share/v1` (default) and
+  `cpu-time-weighted/v1` with API listing and CLI/API selection; the web UI has no policy
+  selector yet.
+* **Next (v0.2):** per-service multi-window allocation summaries; optional token/auth for
+  the API; CSV export of observations and allocations; operator retention tooling (prune
+  by age) so deletion does not require SQLite commands.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
   separate from measurement evidence.

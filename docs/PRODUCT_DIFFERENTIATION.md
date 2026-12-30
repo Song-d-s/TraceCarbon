@@ -25,9 +25,13 @@ explicit policy, and produce an SCI draft that shows its work.
 3. **Conservative correlation.** Identity is matched by strength:
    `container_id > pod_name > host_name > service_name`. Conflicts refuse the match.
    Container-scoped energy never attaches to spans that don't name that container.
-4. **Versioned, accountable allocation.** `concurrent-equal-share/v1` uses right-open
-   slices, equal sharing among concurrently active eligible spans, conservation accounting
-   (`allocated + unattributed = observation energy`) and a published quality cap (`medium`).
+4. **Versioned, accountable allocation.** Policies are registered under versioned ids.
+   `concurrent-equal-share/v1` (default) uses right-open slices and equal sharing among
+   concurrently active eligible spans; `cpu-time-weighted/v1` offers the same sweep with
+   per-span weights (recorded `tracecarbon.cpu_time_ms`, else a documented duration proxy)
+   and says plainly that the weight is a model, not a measurement. Both conserve energy
+   (`allocated + unattributed = observation energy`), record parameters, and publish a
+   `medium` quality cap.
 5. **Auditable SCI drafts, not certificates.** The report shows each input, its unit
    normalisation, each arithmetic step, warnings based on evidence class, a SHA-256 content
    hash and a disclaimer that the result is not a certification.
@@ -40,7 +44,7 @@ explicit policy, and produce an SCI draft that shows its work.
 | Kubernetes container energy | Kepler dashboards | Trace correlation, conflict-aware identity matching, conservation accounting and SCI drafts built from Kepler deltas. |
 | Host/process power on Linux | PowerJoular / Scaphandre | CSV / timestamped Prometheus snapshot import with sampling-gap flags and provenance. PowerJoular format only (no GPL code). Scaphandre host energy/power stays `measured`, per-process power is labelled `estimated` (CPU-share split), `cmdline` is redacted, and untimestamped `/metrics` scrapes are refused. |
 | Container energy measurement for a scenario | Green Metrics Tool | Complementary: GMT measures a scenario; TraceCarbon can ingest exports (planned) and narrate them per trace. |
-| Trace-level energy allocation research | Spanergy | A maintained, tested, versioned policy `concurrent-equal-share/v1` with the same equal-share idea and explicit unattributed accounting. |
+| Trace-level energy allocation research | Spanergy | Maintained, tested, versioned policies (`concurrent-equal-share/v1` default, `cpu-time-weighted/v1`) with the same equal-share idea, recorded parameters and explicit unattributed accounting. |
 | SCI formula calculation | Spreadsheet | Unit-safe calculation, refusal on missing inputs, evidence-class warnings, hashed report and Markdown export. |
 | Cost/emissions cloud dashboards | Cloud provider tools | Local-first, open source, trace-level, with measurement source provenance instead of opaque aggregate estimates. |
 

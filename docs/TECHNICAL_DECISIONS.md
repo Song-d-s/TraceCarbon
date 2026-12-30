@@ -189,3 +189,30 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   API and can reach operator-supplied HTTP hosts, so private-address blocking is not applied
   (a local Prometheus is the normal case) and shared deployments must restrict the route at
   a proxy. See [SECURITY.md](SECURITY.md) and [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md).
+
+## ADR-015 - Pluggable allocation policies with versioned ids and a single current share per observation
+
+* **Status:** Accepted (2026-12-30)
+* **Context:** `concurrent-equal-share/v1` (ADR-007) is a defensible default but ignores
+  that concurrent spans may consume different amounts of CPU. Operators asked for an
+  alternative weighting without changing the meaning or reproducibility of the default.
+  Storing shares from several policies at once would also let summaries sum overlapping
+  policies and double count energy.
+* **Decision:** Introduce a registry of frozen `AllocationPolicy` entries keyed by a
+  versioned id (`concurrent-equal-share/v1` remains the default and keeps its id, basis,
+  assumptions and behaviour; `cpu-time-weighted/v1` is added). Policies share the sweep
+  and differ only in the per-slice weights (`w_i / sum w_active`). For
+  `cpu-time-weighted/v1` the weight is the positive finite `tracecarbon.cpu_time_ms` span
+  attribute in milliseconds when present, otherwise the span's wall-clock duration in
+  milliseconds as a documented CPU-time proxy; weights are relative within one slice and
+  are not energy. The effective `policy_parameters` and per-span `span_weight` /
+  `span_weight_source` are recorded on the run and every record. Unknown policy ids are
+  refused (API `422`, CLI exit `2`). `replace_allocations` deletes current shares for
+  every touched observation regardless of policy, so only the latest policy's shares
+  remain to be summed; runs stay append-only. Existing stored records without
+  `policy_parameters` validate with an empty mapping. Registry is exposed via
+  `GET /api/v1/allocation-policies`; `--policy` is available on `tracecarbon allocate`.
+* **Consequences:** Conservation, determinism and unattributed accounting are unchanged
+  for both policies. CPU-time weighting is explicitly a model, not a measurement, and is
+  labelled as such in assumptions and limitations. Adding a policy is a code change that
+  registers a new versioned id; behavioural changes to an existing id require a new id.

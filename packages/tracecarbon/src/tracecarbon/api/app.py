@@ -33,6 +33,7 @@ from ..fetch import (
 )
 from ..otlp import DEFAULT_SPAN_ATTRIBUTE_ALLOWLIST, OtlpParseError, RedactionPolicy, parse_otlp_request
 from ..schemas import (
+    ALLOCATION_POLICY_ID,
     MeasurementObservation,
     SCICalculationRequest,
     ensure_utc,
@@ -40,6 +41,7 @@ from ..schemas import (
 from ..sci import report_to_markdown
 from ..service import (
     adapters_payload,
+    allocation_policies_payload,
     allocation_summary,
     correlation_summary,
     create_sci_report,
@@ -113,7 +115,7 @@ Synthetic demo data is always labelled ``evidence_class = "synthetic"``.
 class AllocationRunRequest(BaseModel):
     window_start: datetime | None = None
     window_end: datetime | None = None
-    policy: str = "concurrent-equal-share/v1"
+    policy: str = ALLOCATION_POLICY_ID
 
     @field_validator("window_start", "window_end")
     @classmethod
@@ -382,6 +384,14 @@ def create_app(
         return correlation_summary(db, start=start, end=end, service=service or None)
 
     # ------------------------------------------------------------------ allocations
+    @app.get(
+        "/api/v1/allocation-policies",
+        tags=["allocations"],
+        summary="Registered allocation policies with their parameters and limitations",
+    )
+    def get_allocation_policies() -> dict[str, Any]:
+        return allocation_policies_payload()
+
     @app.post(
         "/api/v1/allocations/run", tags=["allocations"], summary="Run the allocation policy and store results"
     )
@@ -410,6 +420,7 @@ def create_app(
         service: str | None = None,
         span_id: str | None = None,
         run_id: str | None = None,
+        policy: str | None = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> dict[str, Any]:
@@ -418,6 +429,7 @@ def create_app(
             service=service or None,
             span_id=span_id or None,
             run_id=run_id or None,
+            policy=policy or None,
             limit=limit,
             offset=offset,
         )

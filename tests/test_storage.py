@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tracecarbon.allocation import allocate
+from tracecarbon.allocation import CPU_TIME_POLICY_ID, allocate
 from tracecarbon.schemas import (
     ResourceIdentity,
     SCICalculationRequest,
@@ -89,6 +89,32 @@ def test_allocations_replace_previous_records_for_same_observations(
     assert len(runs) == 2
     assert runs[0].run_id == run2.run_id
     assert db.conn.execute("SELECT COUNT(*) AS c FROM allocation_runs").fetchone()["c"] == 2
+
+
+def test_allocations_switch_policy_without_double_counting(db: Database, make_observation, make_span, t0):
+    obs = make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    span = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=10))
+    db.insert_spans([span])
+    db.insert_observations([obs])
+    equal_records, equal_run = allocate([obs], [span])
+    db.replace_allocations([obs.observation_id], equal_records, equal_run)
+
+    weighted_records, weighted_run = allocate([obs], [span], policy=CPU_TIME_POLICY_ID)
+    db.replace_allocations([obs.observation_id], weighted_records, weighted_run)
+
+    # Only the latest policy's shares remain for the touched observation; no sum doubles to 120 J.
+    allocations, total = db.query_allocations(limit=100)
+    assert total == 1
+    assert allocations[0].policy == CPU_TIME_POLICY_ID
+    assert allocations[0].policy_parameters["weight_unit"] == "ms"
+    assert allocations[0].allocated_joules == pytest.approx(60.0)
+    by_equal, equal_total = db.query_allocations(policy="concurrent-equal-share/v1", limit=100)
+    assert equal_total == 0 and by_equal == []
+    by_weighted, weighted_total = db.query_allocations(policy=CPU_TIME_POLICY_ID, limit=100)
+    assert weighted_total == 1
+    assert by_weighted[0].run_id == weighted_run.run_id
+    # Both runs remain in the append-only run history.
+    assert len(db.allocation_runs(limit=10)) == 2
 
 
 def test_allocation_runs_with_equal_timestamps_list_newest_insert_first(

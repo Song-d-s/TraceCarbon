@@ -75,6 +75,56 @@ def test_demo_seed_status_allocate_correlate_flow(tmp_path, capsys):
     assert run["run"]["policy"] == "concurrent-equal-share/v1"
 
 
+def test_allocate_policy_selection_and_unknown_policy(tmp_path, capsys):
+    db = str(tmp_path / "policies.db")
+    code, out, _ = run_cli(
+        capsys,
+        "demo",
+        "seed",
+        "--db",
+        db,
+        "--windows",
+        "2",
+        "--window-minutes",
+        "2",
+        "--now",
+        "2026-03-01T12:00:00Z",
+        "--seed",
+        "7",
+    )
+    assert code == 0
+
+    code, out, _ = run_cli(capsys, "allocate", "--db", db)
+    assert code == 0
+    first = json.loads(out)
+    assert first["run"]["policy"] == "concurrent-equal-share/v1"
+    assert first["run"]["policy_parameters"] == {}
+
+    code, out, _ = run_cli(capsys, "allocate", "--db", db, "--policy", "cpu-time-weighted/v1")
+    assert code == 0
+    weighted = json.loads(out)
+    assert weighted["run"]["policy"] == "cpu-time-weighted/v1"
+    assert weighted["run"]["policy_parameters"]["weight_unit"] == "ms"
+    assert weighted["records_stored"] > 0
+    # Switching policy replaces the shares for the touched observations instead of adding to them.
+    assert weighted["run"]["allocated_joules_total"] == pytest.approx(first["run"]["allocated_joules_total"])
+    code, out, _ = run_cli(capsys, "status", "--db", db)
+    assert json.loads(out)["allocations"] == weighted["records_stored"]
+
+    code, out, err = run_cli(capsys, "allocate", "--db", db, "--policy", "magic-ai-v2")
+    assert code == 2
+    assert out == ""
+    assert "unknown allocation policy" in err and "cpu-time-weighted/v1" in err
+
+    with pytest.raises(SystemExit) as exc:
+        main(["allocate", "--help"])
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out
+    # argparse wraps long policy ids at the hyphen, so check the two halves separately.
+    assert "cpu-" in help_text and "time-weighted/v1" in help_text
+    assert "concurrent-equal-share/v1" in help_text
+
+
 def test_adapters_command_lists_registry(capsys):
     code, out, _ = run_cli(capsys, "adapters")
     rows = json.loads(out)

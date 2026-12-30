@@ -1,4 +1,4 @@
-"""Allocation policy ``concurrent-equal-share/v1``.
+"""Allocation policies: ``concurrent-equal-share/v1`` (default) and ``cpu-time-weighted/v1``.
 
 What it does
 ------------
@@ -8,14 +8,21 @@ distributes the observation's energy over its time window:
 * the energy is treated as uniform in time inside the observation window;
 * the window is cut into slices at every span start/end (half-open ``[start, end)``);
 * in each slice, the active spans that belong to the observation's target share the
-  slice's energy equally;
+  slice's energy according to the selected policy:
+
+  - ``concurrent-equal-share/v1`` divides the slice equally among the active spans;
+  - ``cpu-time-weighted/v1`` divides the slice in proportion to each active span's
+    weight, which is its recorded CPU time (span attribute ``tracecarbon.cpu_time_ms``)
+    when that attribute is a positive finite number, otherwise its wall-clock duration
+    in milliseconds as a documented CPU-time proxy;
+
 * slices with no active span are recorded as **unattributed** energy and are never
   pushed onto other spans.
 
 What it deliberately does not do
 --------------------------------
 * It does not claim a span's energy was measured.
-* It does not treat CPU time or duration as energy.
+* It does not treat CPU time or duration as energy; a weight only divides a slice.
 * It does not sum overlapping spans: overlap shares, so parent/child or concurrent
   requests can never be charged more than the measured window total.
 * It does not allocate the same window twice: overlapping observations for the same
@@ -25,9 +32,11 @@ What it deliberately does not do
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from . import ENGINE_VERSION
 from .correlation import identity_basis
@@ -51,6 +60,12 @@ from .schemas import (
 
 POLICY_ID = ALLOCATION_POLICY_ID
 POLICY_VERSION = "1"
+DEFAULT_POLICY_ID = POLICY_ID
+CPU_TIME_POLICY_ID = "cpu-time-weighted/v1"
+CPU_TIME_ATTRIBUTE = "tracecarbon.cpu_time_ms"
+CPU_TIME_WEIGHTED_BASIS = (
+    "uniform_window_energy_shared_between_concurrent_spans_weighted_by_cpu_time_or_duration_proxy"
+)
 
 ASSUMPTIONS: list[str] = [
     "Energy inside an observation window is uniformly distributed in time (constant average power).",
@@ -73,6 +88,32 @@ LIMITATIONS: list[str] = [
     "Identity mismatches or missing resource attributes prevent an otherwise valid span from being allocated.",
 ]
 
+CPU_TIME_WEIGHTED_ASSUMPTIONS: list[str] = [
+    "Energy inside an observation window is uniformly distributed in time (constant average power).",
+    "Each time slice is divided among the eligible spans active in that slice in proportion to their weight.",
+    "A span's weight is the tracecarbon.cpu_time_ms span attribute in milliseconds when that attribute is a "
+    "positive finite number; otherwise it is the span's wall-clock duration in milliseconds as a documented "
+    "CPU-time proxy. Both forms are expressed in milliseconds.",
+    "Only spans whose resource identity matches the observation target are eligible.",
+    "Slices with no active eligible span are reported as unattributed and never reassigned.",
+    "More specific identity tiers (container, pod) take precedence over host and service tiers for a span.",
+    "A span can overlap several consecutive observations of the same target, but never two overlapping windows.",
+    "Parent and child spans are treated alike: overlap is shared, never added, so a trace is charged at most "
+    "the measured total of its windows.",
+    "The result is an allocation of a measured or estimated total, not a measurement of the span's own energy.",
+]
+
+CPU_TIME_WEIGHTED_LIMITATIONS: list[str] = [
+    "Concurrency is inferred from span start/end timestamps; untraced or unsampled work is not represented.",
+    "CPU-time weighting is a model, not a measurement: tracecarbon.cpu_time_ms is self-reported by the "
+    "instrumented service and may be missing, coarse or wrong, while the wall-clock duration proxy includes "
+    "waiting and I/O.",
+    "Weights only describe relative shares within one observation's active span set; they are not comparable "
+    "across observations or runs.",
+    "Background energy inside a window that overlaps active spans is spread across those spans; it is not isolated.",
+    "Identity mismatches or missing resource attributes prevent an otherwise valid span from being allocated.",
+]
+
 _GRADE_CAP: dict[QualityGrade, QualityGrade] = {
     QualityGrade.high: QualityGrade.medium,
     QualityGrade.medium: QualityGrade.medium,
@@ -83,6 +124,141 @@ _GRADE_CAP: dict[QualityGrade, QualityGrade] = {
 
 class AllocationPolicyError(ValueError):
     """Unknown or unsupported allocation policy."""
+
+
+@dataclass(frozen=True)
+class PolicyParameter:
+    """One documented, fixed parameter of a versioned allocation policy."""
+
+    name: str
+    value: Any
+    description: str
+
+
+@dataclass(frozen=True)
+class AllocationPolicy:
+    """A versioned allocation policy in the registry."""
+
+    id: str
+    version: str
+    title: str
+    description: str
+    basis: str
+    weighting: str
+    assumptions: tuple[str, ...]
+    limitations: tuple[str, ...]
+    parameters: tuple[PolicyParameter, ...] = ()
+    default: bool = False
+
+    def parameter_values(self) -> dict[str, Any]:
+        """The effective parameter mapping recorded on every run and allocation record."""
+        return {p.name: p.value for p in self.parameters}
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "version": self.version,
+            "title": self.title,
+            "description": self.description,
+            "basis": self.basis,
+            "default": self.default,
+            "assumptions": list(self.assumptions),
+            "limitations": list(self.limitations),
+            "parameters": [
+                {"name": p.name, "value": p.value, "description": p.description} for p in self.parameters
+            ],
+        }
+
+
+_POLICY_REGISTRY: dict[str, AllocationPolicy] = {}
+
+
+def register_policy(policy: AllocationPolicy, *, replace: bool = False) -> None:
+    """Register a policy under its versioned id. Duplicate ids are refused unless ``replace``."""
+    if policy.id in _POLICY_REGISTRY and not replace:
+        raise AllocationPolicyError(f"allocation policy {policy.id!r} is already registered")
+    _POLICY_REGISTRY[policy.id] = policy
+
+
+def get_policy(policy_id: str) -> AllocationPolicy:
+    try:
+        return _POLICY_REGISTRY[policy_id]
+    except KeyError:
+        supported = ", ".join(_POLICY_REGISTRY)
+        raise AllocationPolicyError(
+            f"unknown allocation policy {policy_id!r}; supported: {supported}"
+        ) from None
+
+
+def allocation_policies() -> list[AllocationPolicy]:
+    """Registered policies in registration order (default first)."""
+    return list(_POLICY_REGISTRY.values())
+
+
+def policy_registry_info() -> dict[str, Any]:
+    return {
+        "default": DEFAULT_POLICY_ID,
+        "policies": [p.info() for p in allocation_policies()],
+    }
+
+
+register_policy(
+    AllocationPolicy(
+        id=POLICY_ID,
+        version=POLICY_VERSION,
+        title="Concurrent equal share",
+        description=(
+            "Each observation's energy is spread uniformly over its window and every time slice is divided "
+            "equally among the eligible spans active in that slice."
+        ),
+        basis=ALLOCATION_BASIS,
+        weighting="equal",
+        assumptions=tuple(ASSUMPTIONS),
+        limitations=tuple(LIMITATIONS),
+        default=True,
+    )
+)
+
+register_policy(
+    AllocationPolicy(
+        id=CPU_TIME_POLICY_ID,
+        version="1",
+        title="Concurrent share weighted by CPU time",
+        description=(
+            "Each observation's energy is spread uniformly over its window; every time slice is divided "
+            "among the eligible spans active in that slice in proportion to their weight. A span's weight is "
+            "its tracecarbon.cpu_time_ms attribute in milliseconds when that attribute is a positive finite "
+            "number, otherwise its wall-clock duration in milliseconds as a CPU-time proxy."
+        ),
+        basis=CPU_TIME_WEIGHTED_BASIS,
+        weighting="cpu_time",
+        assumptions=tuple(CPU_TIME_WEIGHTED_ASSUMPTIONS),
+        limitations=tuple(CPU_TIME_WEIGHTED_LIMITATIONS),
+        parameters=(
+            PolicyParameter(
+                name="cpu_time_attribute",
+                value=CPU_TIME_ATTRIBUTE,
+                description=(
+                    "Span attribute read as recorded CPU time in milliseconds. It is allow-listed by default; "
+                    "when absent or not a positive finite number the span falls back to its duration."
+                ),
+            ),
+            PolicyParameter(
+                name="weight_unit",
+                value="ms",
+                description="Unit shared by the attribute value and the duration fallback so weights are comparable.",
+            ),
+            PolicyParameter(
+                name="fallback_weight_basis",
+                value="span_duration_ms",
+                description=(
+                    "Weight used when the attribute is missing or invalid: span end minus start in milliseconds, "
+                    "a documented proxy for CPU time, not a measurement of it."
+                ),
+            ),
+        ),
+    )
+)
 
 
 @dataclass
@@ -118,17 +294,28 @@ def _observation_energy_joules(obs: MeasurementObservation) -> float:
     return 0.0
 
 
+def _span_weight(span: SpanRecord, policy: AllocationPolicy) -> tuple[float, str]:
+    """Return ``(weight, source)`` for one eligible span. Weights are always > 0."""
+    if policy.weighting == "equal":
+        return 1.0, "equal"
+    raw = span.attributes.get(CPU_TIME_ATTRIBUTE)
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw) and raw > 0:
+        return float(raw), "cpu_time_attribute"
+    duration_ms = (span.end_time - span.start_time).total_seconds() * 1000.0
+    return duration_ms, "duration_proxy"
+
+
 def allocate(
     observations: list[MeasurementObservation],
     spans: list[SpanRecord],
     *,
-    policy: str = POLICY_ID,
+    policy: str = DEFAULT_POLICY_ID,
     window_start: datetime | None = None,
     window_end: datetime | None = None,
 ) -> tuple[list[AllocationRecord], AllocationRun]:
-    """Run the allocation policy and return ``(records, run)``."""
-    if policy != POLICY_ID:
-        raise AllocationPolicyError(f"unknown allocation policy {policy!r}; supported: {POLICY_ID}")
+    """Run the selected allocation policy and return ``(records, run)``."""
+    policy_def = get_policy(policy)
+    parameters = policy_def.parameter_values()
 
     run_id = new_id("alr")
     computed_at = utcnow()
@@ -250,6 +437,8 @@ def allocate(
             accepted_intervals[tkey].append((w0, w1))
             continue
 
+        weights = {s.span_id: _span_weight(s, policy_def) for s, _cs, _ce, _basis in eligible}
+
         # 3. Boundary sweep over half-open windows [start, end).
         boundaries = {w0, w1}
         for _s, cs, ce, _basis in eligible:
@@ -266,17 +455,18 @@ def allocate(
         for a, b in zip(points, points[1:], strict=False):
             if b - a <= 1e-12:
                 continue
-            active = [s.span_id for s, cs, ce, _basis in eligible if cs <= a and ce >= b]
+            active = [s for s, cs, ce, _basis in eligible if cs <= a and ce >= b]
             slice_energy = energy * (b - a) / window_len
             if not active:
                 obs_unattributed += slice_energy
                 continue
             max_concurrency = max(max_concurrency, len(active))
-            share = slice_energy / len(active)
-            for sid in active:
-                energy_per_span[sid] += share
-                slices_per_span[sid] += 1
-                active_seconds_per_span[sid] += b - a
+            total_weight = sum(weights[s.span_id][0] for s in active)
+            for s in active:
+                share = slice_energy * weights[s.span_id][0] / total_weight
+                energy_per_span[s.span_id] += share
+                slices_per_span[s.span_id] += 1
+                active_seconds_per_span[s.span_id] += b - a
 
         unattributed_total += obs_unattributed
         if obs_unattributed > 0:
@@ -304,12 +494,14 @@ def allocate(
             state.windows_by_target[tkey].append((w0, w1))
 
             allocated_total += joules
+            weight, weight_source = weights[s.span_id]
             records.append(
                 AllocationRecord(
                     allocation_id=new_id("alc"),
                     run_id=run_id,
-                    policy=POLICY_ID,
-                    policy_version=POLICY_VERSION,
+                    policy=policy_def.id,
+                    policy_version=policy_def.version,
+                    policy_parameters=dict(parameters),
                     observation_ids=[obs.observation_id],
                     trace_id=s.trace_id,
                     span_id=s.span_id,
@@ -317,7 +509,7 @@ def allocate(
                     target_basis=basis,
                     allocated_joules=joules,
                     allocated_unit="J",
-                    basis=ALLOCATION_BASIS,
+                    basis=policy_def.basis,
                     inputs={
                         "observation_source": obs.source,
                         "observation_evidence_class": (
@@ -331,15 +523,17 @@ def allocate(
                         "span_active_seconds_in_window": active_seconds_per_span[s.span_id],
                         "slices_charged": slices_per_span[s.span_id],
                         "max_concurrent_eligible_spans": max_concurrency,
+                        "span_weight": weight,
+                        "span_weight_source": weight_source,
                         "share_fraction_of_observation": joules / energy,
                     },
                     quality=QualityAssessment(
                         grade=_GRADE_CAP[obs.quality.grade],
                         warnings=quality_notes,
-                        limitations=list(LIMITATIONS),
+                        limitations=list(policy_def.limitations),
                     ),
-                    assumptions=list(ASSUMPTIONS),
-                    limitations=list(LIMITATIONS),
+                    assumptions=list(policy_def.assumptions),
+                    limitations=list(policy_def.limitations),
                     engine_version=ENGINE_VERSION,
                     computed_at=computed_at,
                 )
@@ -354,8 +548,9 @@ def allocate(
 
     run = AllocationRun(
         run_id=run_id,
-        policy=POLICY_ID,
-        policy_version=POLICY_VERSION,
+        policy=policy_def.id,
+        policy_version=policy_def.version,
+        policy_parameters=dict(parameters),
         window_start=window_start,
         window_end=window_end,
         created_at=computed_at,

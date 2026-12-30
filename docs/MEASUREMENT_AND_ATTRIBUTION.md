@@ -198,10 +198,25 @@ Coarse matches are labelled: a host-level observation matched to a container/pod
 still `correlated`, but every warning says it is coarse; a service-name match carries a
 warning that instances cannot be distinguished.
 
-## 4. Allocation policy `concurrent-equal-share/v1`
+## 4. Allocation policies
 
 Correlation says what *could* apply. Allocation says how much of an accepted observation
 is assigned to each span, and it records what cannot be assigned.
+
+Policies are versioned, identified by a string such as `concurrent-equal-share/v1`, and
+listed with their parameters, assumptions and limitations by
+`GET /api/v1/allocation-policies`. The default is `concurrent-equal-share/v1`; v0.2 adds
+`cpu-time-weighted/v1`. An unknown policy id is rejected (API `422`, CLI exit code `2`)
+rather than falling back to a default.
+
+| Policy id | Slice division | Recorded `basis` |
+|---|---|---|
+| `concurrent-equal-share/v1` (default) | equal share among active spans | `uniform_window_energy_shared_equally_between_concurrent_spans` |
+| `cpu-time-weighted/v1` | proportional to weight, `w_i / Σ w_active` | `uniform_window_energy_shared_between_concurrent_spans_weighted_by_cpu_time_or_duration_proxy` |
+
+Both policies use the same eligibility, precedence, slice sweep, conservation accounting
+and unattributed reporting described below; they differ only in how one slice is divided
+among the spans active in it.
 
 ### Scope of inputs
 
@@ -234,7 +249,7 @@ The implementation resolves these rules per span as a set of eligible
 `(observation, clip_start, clip_end)` windows. The run records `observations_skipped`
 and warnings when windows are dropped.
 
-### Equal-share sweep
+### Slice sweep and weighting
 
 For each accepted observation with energy `E` and window `[w0, w1)` of length `L`:
 
@@ -244,7 +259,9 @@ For each accepted observation with energy `E` and window `[w0, w1)` of length `L
    `clip_end ≥ b`.
 4. `slice_energy = E × (b − a) / L`.
 5. If no span is active, add `slice_energy` to the observation's **unattributed** total.
-6. Otherwise add `slice_energy / len(active)` to each active span.
+6. Otherwise give each active span `i` the share
+   `slice_energy × w_i / Σ w_active`, where `w_i` is the span's weight under the selected
+   policy (`w_i = 1` for `concurrent-equal-share/v1`).
 
 Consequences:
 
@@ -260,27 +277,68 @@ Consequences:
 * Summing per-span shares of a trace is meaningful as "energy allocated to this trace"
   only under the policy's assumptions. Shares of parent and child are not additive costs.
 
+### `cpu-time-weighted/v1`: weight semantics
+
+`cpu-time-weighted/v1` divides each slice in proportion to a per-span weight. The weight
+is a modeled relative weight, **not a measurement of energy**:
+
+* If the span carries the attribute `tracecarbon.cpu_time_ms` (allow-listed by default)
+  and its value is a positive finite JSON number (booleans, strings, zero, negatives,
+  `NaN` and `Inf` are rejected), the weight is that value in milliseconds. The ready-made
+  parameter value is recorded in `policy_parameters.cpu_time_attribute`; the value is
+  self-reported by the instrumented service and may be missing, coarse or wrong.
+* Otherwise the weight is the span's wall-clock duration in milliseconds, recorded as a
+  **documented CPU-time proxy**. Wall-clock duration includes waiting, I/O and scheduling,
+  so it is not CPU time. The fallback is recorded in
+  `policy_parameters.fallback_weight_basis = "span_duration_ms"`.
+* Weights are only comparable **within one slice of one observation** (they are
+  normalized by `Σ w_active` there) and are never comparable across observations or runs.
+  A span's weight is reported in `inputs.span_weight` (in `ms`) with
+  `inputs.span_weight_source` set to `cpu_time_attribute` or `duration_proxy`.
+* The policy stores `policy_parameters` on the run and on every record
+  (`cpu_time_attribute`, `weight_unit = "ms"`, `fallback_weight_basis`), so an allocation
+  is reproducible from its stored metadata.
+
 ### Recorded result
 
-Each `AllocationRecord` contains: policy id/version, observation ids, trace id, span id,
-service, `target_basis`, `allocated_joules`, `allocated_unit: "J"`,
+Each `AllocationRecord` contains: policy id/version/parameters, observation ids, trace
+id, span id, service, `target_basis`, `allocated_joules`, `allocated_unit: "J"`,
 `evidence_class: "allocated"`, policy `basis` string, `inputs` (see below), quality
 (capped at `medium`, never promoted), assumptions, limitations, engine version and
 computed time. `inputs` records the contributing observation details (window, energy,
-active counts, slices).
+active counts, slices) plus the span's `span_weight` and `span_weight_source`.
+Allocation records stored before v0.2 load with an empty `policy_parameters` mapping.
 
 `AllocationRun` records window, counts, totals, conservation ratio, unattributed slices
-(with observation id, service, start, end, joules), warnings, engine version.
+(with observation id, service, start, end, joules), warnings, engine version, and
+`policy_parameters`.
 
-### What the policy deliberately does not do
+### Running and storing more than one policy
 
-* It does not claim the span's energy was measured.
-* It does not weight by CPU time, request count or duration beyond time occupancy.
-* It does not treat background energy as separable; background inside windows that
+* `tracecarbon allocate --policy <id>` and `POST /api/v1/allocations/run` with
+  `{"policy": "<id>"}` run a policy. `GET /api/v1/allocation-policies` lists the
+  registry; `GET /api/v1/allocations?policy=<id>` filters stored shares.
+* Running any policy replaces the **current** shares for every observation it touches,
+  regardless of which policy produced the previous shares, so one observation's shares
+  never come from two policies and two policies cannot be summed into a double-counted
+  total. Runs remain append-only audit history (`GET /api/v1/allocations/runs`).
+* A full run (no window) therefore leaves every stored share from the selected policy. A
+  windowed run replaces only the observations it touches, so untouched observations can
+  keep shares from an earlier run or policy; records carry their own `policy` and
+  `policy_parameters`, and `GET /api/v1/allocations?policy=<id>` filters them.
+
+### What the policies deliberately do not do
+
+* They do not claim a span's energy was measured.
+* `concurrent-equal-share/v1` does not weight by CPU time, request count or duration
+  beyond time occupancy. `cpu-time-weighted/v1` uses CPU time or duration only as a
+  relative weight inside a slice, never as an energy quantity, and falls back to a
+  documented duration proxy when CPU time is unavailable.
+* They do not treat background energy as separable; background inside windows that
   overlap active spans is spread across active spans.
-* It does not represent untraced or unsampled work; that is why unattributed energy is
+* They do not represent untraced or unsampled work; that is why unattributed energy is
   reported rather than reassigned.
-* It does not allocate carbon-emission observations.
+* They do not allocate carbon-emission observations.
 
 ### Prior art
 
@@ -309,3 +367,15 @@ Slices:
 Totals: S1 = 30 J, S2 = 50 J, allocated = 80 J, unattributed = 0 J, conservation ratio
 = 80 / 80 = 1.0. If S1 started at 10:00:02 instead, [00, 02) has no active span and 20 J
 is reported as unattributed: allocated = 60 J, ratio = 0.75.
+
+Under `cpu-time-weighted/v1` the same trace changes only the shared slice:
+
+* Without CPU-time attributes, weights are the durations: S1 = 4000 ms, S2 = 6000 ms.
+  In [02, 04) the 20 J is split 4000:6000, giving S1 8 J and S2 12 J; totals S1 = 28 J,
+  S2 = 52 J. Conservation is still 80 / 80 = 1.0.
+* If S1 reports `tracecarbon.cpu_time_ms = 8000` and S2 reports `2000`, the shared slice
+  splits 8000:2000, giving S1 16 J and S2 4 J; totals S1 = 36 J, S2 = 44 J. The large
+  weight on a short span does not create energy: it only changes who receives the 20 J
+  that was active during the overlap.
+* If the `[00, 02)` slice has no active span, 20 J is unattributed and totals are
+  allocated = 60 J, ratio = 0.75, as for equal share.

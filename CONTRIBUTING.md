@@ -68,9 +68,13 @@ cd apps/web; npm run lint; npm run build; npm test -- --run
 
 ## Changing the allocation policy
 
-`concurrent-equal-share/v1` is versioned. Any change to its behaviour needs a new version
-identifier, new unit tests proving energy conservation (`sum(allocated) + unattributed ==
-observation energy`), and a note in `docs/TECHNICAL_DECISIONS.md`.
+Allocation policies are versioned and registered in `tracecarbon/allocation.py`
+(`concurrent-equal-share/v1` default, `cpu-time-weighted/v1`). Any change to a policy's
+behaviour needs a new version identifier (or a new policy entry registered with
+`register_policy`), new unit tests proving energy conservation (`sum(allocated) +
+unattributed == observation energy`) and determinism under both policies where shared,
+honest assumptions/limitations and parameter metadata, and a note in
+`docs/TECHNICAL_DECISIONS.md`. Never change the meaning of an existing policy id in place.
 
 ## Reporting bugs and security issues
 

@@ -401,6 +401,67 @@ def test_allocation_run_endpoint_recomputes_window(seeded_client):
     assert bad_policy.status_code == 422
 
 
+def test_allocation_policy_listing_and_selection(seeded_client):
+    info = seeded_client.get("/api/v1/allocation-policies").json()
+    assert info["default"] == "concurrent-equal-share/v1"
+    assert [p["id"] for p in info["policies"]] == [
+        "concurrent-equal-share/v1",
+        "cpu-time-weighted/v1",
+    ]
+    weighted = info["policies"][1]
+    assert {p["name"] for p in weighted["parameters"]} == {
+        "cpu_time_attribute",
+        "weight_unit",
+        "fallback_weight_basis",
+    }
+    assert weighted["parameters"][0]["description"]
+
+    before = seeded_client.get("/api/v1/allocations?limit=200").json()
+    assert before["total"] >= len(before["allocations"]) > 0
+    assert {a["policy"] for a in before["allocations"]} == {"concurrent-equal-share/v1"}
+    before_joules = seeded_client.get("/api/v1/allocations/summary").json()["allocated_joules"]
+
+    response = seeded_client.post("/api/v1/allocations/run", json={"policy": "cpu-time-weighted/v1"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["run"]["policy"] == "cpu-time-weighted/v1"
+    assert body["run"]["policy_version"] == "1"
+    assert body["run"]["policy_parameters"]["weight_unit"] == "ms"
+    assert body["run"]["conservation_ratio"] > 0
+
+    after = seeded_client.get("/api/v1/allocations?limit=200").json()
+    assert after["total"] == body["records_stored"]
+    assert {a["policy"] for a in after["allocations"]} == {"cpu-time-weighted/v1"}
+    assert all(a["policy_parameters"]["weight_unit"] == "ms" for a in after["allocations"])
+    assert {a["inputs"]["span_weight_source"] for a in after["allocations"]} == {"duration_proxy"}
+    after_joules = seeded_client.get("/api/v1/allocations/summary").json()["allocated_joules"]
+    assert after_joules == pytest.approx(before_joules)
+    assert after_joules <= body["run"]["matched_observation_joules"]
+
+    filtered = seeded_client.get("/api/v1/allocations?policy=cpu-time-weighted/v1&limit=200").json()
+    assert filtered["total"] == after["total"]
+    old_policy = seeded_client.get("/api/v1/allocations?policy=concurrent-equal-share/v1").json()
+    assert old_policy["total"] == 0
+    summary = seeded_client.get("/api/v1/allocations/summary?service=storefront").json()
+    assert summary["policy"] == "cpu-time-weighted/v1"
+    assert summary["policy_parameters"]["cpu_time_attribute"] == "tracecarbon.cpu_time_ms"
+
+    runs = seeded_client.get("/api/v1/allocations/runs").json()["runs"]
+    assert [r["policy"] for r in runs[:2]] == [
+        "cpu-time-weighted/v1",
+        "concurrent-equal-share/v1",
+    ]
+    bad = seeded_client.post("/api/v1/allocations/run", json={"policy": "magic-ai-v2"})
+    assert bad.status_code == 422
+    assert "unknown allocation policy" in bad.json()["detail"]
+    # The rejected run stored nothing and left the weighted shares in place.
+    unchanged = seeded_client.get("/api/v1/allocations?limit=200").json()
+    assert unchanged["total"] == after["total"]
+    assert seeded_client.get("/api/v1/allocations/runs").json()["runs"][0]["policy"] == (
+        "cpu-time-weighted/v1"
+    )
+
+
 # ---------------------------------------------------------------------------
 # SCI
 # ---------------------------------------------------------------------------

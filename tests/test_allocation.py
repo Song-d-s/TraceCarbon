@@ -2,9 +2,19 @@ from datetime import timedelta
 
 import pytest
 
-from tracecarbon.allocation import AllocationPolicyError, allocate
+from tracecarbon.allocation import (
+    CPU_TIME_POLICY_ID,
+    CPU_TIME_WEIGHTED_BASIS,
+    AllocationPolicyError,
+    allocate,
+    get_policy,
+    policy_registry_info,
+    register_policy,
+)
 from tracecarbon.schemas import (
     ALLOCATION_POLICY_ID,
+    AllocationRecord,
+    AllocationRun,
     CorrelationBasis,
     MeasurementMethod,
     MeasurementType,
@@ -231,8 +241,186 @@ def test_allocation_is_deterministic(make_observation, make_span, t0):
 
 
 def test_unknown_policy_is_rejected(make_observation, make_span):
-    with pytest.raises(AllocationPolicyError):
+    with pytest.raises(AllocationPolicyError, match="cpu-time-weighted/v1"):
         allocate([], [make_span()], policy="magic-ai-v2")
+
+
+# ---------------------------------------------------------------------------
+# policy registry and cpu-time-weighted/v1
+# ---------------------------------------------------------------------------
+
+
+def test_policy_registry_lists_default_and_cpu_time_weighted():
+    info = policy_registry_info()
+    assert info["default"] == ALLOCATION_POLICY_ID
+    assert [p["id"] for p in info["policies"]] == [ALLOCATION_POLICY_ID, CPU_TIME_POLICY_ID]
+    equal, weighted = info["policies"]
+    assert equal["default"] is True and equal["version"] == "1"
+    assert equal["parameters"] == []
+    assert weighted["default"] is False and weighted["version"] == "1"
+    assert weighted["basis"] == CPU_TIME_WEIGHTED_BASIS
+    params = {p["name"]: p for p in weighted["parameters"]}
+    assert params["cpu_time_attribute"]["value"] == "tracecarbon.cpu_time_ms"
+    assert params["weight_unit"]["value"] == "ms"
+    assert params["fallback_weight_basis"]["value"] == "span_duration_ms"
+    assert all(p["description"] for p in weighted["parameters"])
+    assert any("proxy" in lim for lim in weighted["limitations"])
+    with pytest.raises(AllocationPolicyError, match="already registered"):
+        register_policy(get_policy(CPU_TIME_POLICY_ID))
+
+
+def test_default_policy_records_empty_parameters_and_equal_weights(make_observation, make_span, t0):
+    obs = make_observation(value=100.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    span = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=10))
+    records, run = allocate([obs], [span])
+    assert run.policy == ALLOCATION_POLICY_ID and run.policy_parameters == {}
+    rec = records[0]
+    assert rec.policy == ALLOCATION_POLICY_ID and rec.policy_parameters == {}
+    assert rec.inputs["span_weight"] == 1.0
+    assert rec.inputs["span_weight_source"] == "equal"
+    assert _by_span(records)["a"] == pytest.approx(100.0)
+
+
+def test_cpu_time_weighted_uses_duration_proxy_when_attribute_missing(make_observation, make_span, t0):
+    obs = make_observation(value=100.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    a = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=10))
+    b = make_span(span_id="b", start=t0 + timedelta(seconds=2), end=t0 + timedelta(seconds=6))
+    records, run = allocate([obs], [a, b], policy=CPU_TIME_POLICY_ID)
+    shares = _by_span(records)
+    # 10 J/s. [0,2): a alone 20 J. [2,6): a,b active with weights 10000 ms vs 4000 ms over
+    # 40 J -> a 200/7 J, b 80/7 J. [6,10): a alone 40 J.
+    assert shares["a"] == pytest.approx(60.0 + 200.0 / 7.0)
+    assert shares["b"] == pytest.approx(80.0 / 7.0)
+    assert sum(shares.values()) == pytest.approx(100.0)
+    assert run.policy == CPU_TIME_POLICY_ID
+    assert run.conservation_ratio == pytest.approx(1.0)
+    assert run.policy_parameters["weight_unit"] == "ms"
+    by_span = {r.span_id: r for r in records}
+    assert by_span["a"].inputs["span_weight"] == pytest.approx(10000.0)
+    assert by_span["a"].inputs["span_weight_source"] == "duration_proxy"
+    assert by_span["a"].basis == CPU_TIME_WEIGHTED_BASIS
+    assert by_span["a"].policy_parameters == run.policy_parameters
+    assert any("not a measurement" in lim for lim in by_span["a"].limitations)
+
+
+def test_cpu_time_weighted_prefers_cpu_time_attribute_and_validates_it(make_observation, make_span, t0):
+    obs = make_observation(value=100.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    a = make_span(
+        span_id="a",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
+        attributes={"tracecarbon.cpu_time_ms": 200},
+    )
+    b = make_span(
+        span_id="b",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
+        attributes={"tracecarbon.cpu_time_ms": 800},
+    )
+    records, _ = allocate([obs], [a, b], policy=CPU_TIME_POLICY_ID)
+    shares = _by_span(records)
+    assert shares["a"] == pytest.approx(20.0)
+    assert shares["b"] == pytest.approx(80.0)
+    assert {r.span_id: r.inputs["span_weight_source"] for r in records} == {
+        "a": "cpu_time_attribute",
+        "b": "cpu_time_attribute",
+    }
+    # A zero, negative, non-numeric, boolean or non-finite attribute falls back to duration.
+    for bad in (0, -5, "500", True, float("nan"), float("inf"), None):
+        spans = [
+            make_span(
+                span_id="x",
+                start=t0,
+                end=t0 + timedelta(seconds=4),
+                attributes={"tracecarbon.cpu_time_ms": bad},
+            ),
+            make_span(span_id="y", start=t0, end=t0 + timedelta(seconds=8)),
+        ]
+        recs, run = allocate([obs], spans, policy=CPU_TIME_POLICY_ID)
+        # [0,4): weights 4000 vs 8000 over 40 J -> x 40/3 J, y 80/3 J. [4,8): y alone 40 J.
+        # [8,10): no active span -> 20 J unattributed.
+        assert _by_span(recs)["x"] == pytest.approx(40.0 / 3.0)
+        assert _by_span(recs)["y"] == pytest.approx(200.0 / 3.0)
+        assert run.unattributed_joules_total == pytest.approx(20.0)
+        assert {r.inputs["span_weight_source"] for r in recs} == {"duration_proxy"}
+
+
+def test_cpu_time_weighted_equals_equal_share_for_equal_durations(make_observation, make_span, t0):
+    obs = make_observation(value=100.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    spans = [
+        make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=10)),
+        make_span(span_id="b", start=t0 + timedelta(seconds=2), end=t0 + timedelta(seconds=12)),
+    ]
+    equal_records, _ = allocate([obs], spans)
+    weighted_records, _ = allocate([obs], spans, policy=CPU_TIME_POLICY_ID)
+    assert _by_span(weighted_records) == pytest.approx(_by_span(equal_records))
+    assert _by_span(weighted_records) == pytest.approx({"a": 60.0, "b": 40.0})
+
+
+def test_cpu_time_weighted_attribute_takes_precedence_over_duration(make_observation, make_span, t0):
+    obs = make_observation(value=100.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    short_but_busy = make_span(
+        span_id="short",
+        start=t0,
+        end=t0 + timedelta(seconds=1),
+        attributes={"tracecarbon.cpu_time_ms": 800},
+    )
+    long_but_idle = make_span(
+        span_id="long",
+        start=t0,
+        end=t0 + timedelta(seconds=10),
+        attributes={"tracecarbon.cpu_time_ms": 200},
+    )
+    records, _ = allocate([obs], [short_but_busy, long_but_idle], policy=CPU_TIME_POLICY_ID)
+    shares = _by_span(records)
+    # [0,1): both active, 800:200 -> 8 J to short, 2 J to long. [1,10): long alone 90 J.
+    assert shares["short"] == pytest.approx(8.0)
+    assert shares["long"] == pytest.approx(92.0)
+    assert sum(shares.values()) == pytest.approx(100.0)
+
+
+@pytest.mark.parametrize("policy", [ALLOCATION_POLICY_ID, CPU_TIME_POLICY_ID])
+def test_policy_conservation_and_determinism_across_overlapping_spans(
+    make_observation, make_span, t0, policy
+):
+    obs = make_observation(value=333.0, unit="J", start=t0, end=t0 + timedelta(seconds=100))
+    spans = [
+        make_span(
+            span_id=f"s{i}",
+            start=t0 + timedelta(seconds=i * 7),
+            end=t0 + timedelta(seconds=i * 7 + 25),
+            attributes={"tracecarbon.cpu_time_ms": 10.0 * (i + 1)} if i % 2 == 0 else {},
+        )
+        for i in range(10)
+    ]
+    records1, run1 = allocate([obs], spans, policy=policy)
+    records2, run2 = allocate([obs], spans, policy=policy)
+    assert _by_span(records1) == _by_span(records2)
+    assert run1.allocated_joules_total == pytest.approx(run2.allocated_joules_total)
+    assert run1.unattributed_joules_total == pytest.approx(run2.unattributed_joules_total)
+    total = sum(r.allocated_joules for r in records1)
+    assert total <= 333.0
+    assert total + run1.unattributed_joules_total == pytest.approx(333.0)
+    assert run1.allocated_joules_total <= run1.matched_observation_joules
+    assert all(r.policy == policy for r in records1)
+
+
+def test_existing_allocation_payloads_without_policy_parameters_still_validate(
+    make_observation, make_span, t0
+):
+    obs = make_observation(value=100.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))
+    span = make_span(span_id="a", start=t0, end=t0 + timedelta(seconds=10))
+    records, run = allocate([obs], [span])
+    old_record = records[0].model_dump(mode="json")
+    old_record.pop("policy_parameters")
+    restored_record = AllocationRecord.model_validate(old_record)
+    assert restored_record.policy_parameters == {}
+    assert restored_record.policy == ALLOCATION_POLICY_ID
+    old_run = run.model_dump(mode="json")
+    old_run.pop("policy_parameters")
+    restored_run = AllocationRun.model_validate(old_run)
+    assert restored_run.policy_parameters == {}
+    assert restored_run.policy == ALLOCATION_POLICY_ID
 
 
 def test_conservation_holds_across_random_windows(make_observation, make_span, t0):

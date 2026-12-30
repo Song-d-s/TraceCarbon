@@ -54,7 +54,7 @@ live in pure modules.
 | Adapters | `adapters/*` | Pure functions `text → list[MeasurementObservation]`; registry metadata; no network or database access |
 | Fetcher | `fetch.py` | The only outbound HTTP client: queries Prometheus `/api/v1/query_range`, validates the matrix, renders a timestamped Prometheus text snapshot and returns deterministic provenance for `raw_reference.extra`; the snapshot then goes through the pure Kepler parser |
 | Correlation | `correlation.py` | Strongest-identity matching, half-open overlap, ambiguity detection |
-| Allocation | `allocation.py` | Versioned `concurrent-equal-share/v1` policy, conservation accounting |
+| Allocation | `allocation.py` | Versioned policy registry (`concurrent-equal-share/v1` default, `cpu-time-weighted/v1`), slice sweep, conservation accounting |
 | SCI | `sci.py` | Unit-safe calculation, incomplete-input refusal, SHA-256, Markdown export |
 | Storage | `storage.py` | SQLite `Database`, numbered migrations, parameterised queries |
 | Demo | `demo.py` | Deterministic synthetic dataset, guarded seeding/reset |
@@ -88,10 +88,12 @@ live in pure modules.
 3. **Correlation.** `correlate_span` derives `correlated` / `ambiguous` / `unmatched`
    on demand against stored observations. It is shown in the UI and summaries but is not
    stored as evidence.
-4. **Allocation.** `POST /api/v1/allocations/run` or `tracecarbon allocate` runs
-   `concurrent-equal-share/v1` over observations and spans in the requested window. Each
-   accepted observation's prior allocations are replaced transactionally; rules from
-   earlier runs are kept, and unattributed energy is recorded in the run.
+4. **Allocation.** `POST /api/v1/allocations/run` or `tracecarbon allocate` runs the
+   selected registered policy (default `concurrent-equal-share/v1`; also
+   `cpu-time-weighted/v1`) over observations and spans in the requested window. Current
+   allocation shares for every touched observation are replaced transactionally regardless
+   of the policy that produced them, so switching policy never double counts; runs from
+   earlier executions stay in run history, and unattributed energy is recorded in the run.
 5. **SCI.** `POST /api/v1/sci/calculate` or `tracecarbon sci calculate` evaluates the SCI
    formula over explicit inputs, stores the report, and optionally exports Markdown or
    JSON. Missing inputs yield an incomplete report with no result.
@@ -112,8 +114,9 @@ All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger 
 | GET | `/api/v1/measurements` | Paginated observations (filters: source, type, class, host, container, service, window) |
 | GET | `/api/v1/measurements/{observation_id}` | Observation detail plus the labelled derived scalar used by allocation, series coverage gaps (`coverage`) and correlated traces (`correlation`, derived on demand) |
 | GET | `/api/v1/correlation/summary` | Derived correlation counts by service and basis |
-| POST | `/api/v1/allocations/run` | Run and store an allocation for a window |
-| GET | `/api/v1/allocations` | Paginated allocation records (filter by trace, span, service, run) |
+| GET | `/api/v1/allocation-policies` | Registered versioned allocation policies (default, parameters, assumptions, limitations) |
+| POST | `/api/v1/allocations/run` | Run and store an allocation for a window with an optional `policy` id (default `concurrent-equal-share/v1`; unknown policy `422`) |
+| GET | `/api/v1/allocations` | Paginated allocation records (filter by trace, span, service, run, policy) |
 | GET | `/api/v1/allocations/runs` | Recent allocation runs |
 | GET | `/api/v1/allocations/summary` | Allocated totals for a trace/service/span scope |
 | GET | `/api/v1/allocations/{allocation_id}` | One stored allocation record (404 if unknown) |

@@ -189,9 +189,10 @@ a CI smoke test on the GitHub `ubuntu-latest` runner. Details are in
 ## Adding features
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the adopter checklist, the honesty rules
-and how to add a measurement adapter. Changes to `concurrent-equal-share/v1` require a new
-policy id and conservation tests. Changes to the SCI arithmetic require new tests for
-units, missing-input behaviour and hash stability.
+and how to add a measurement adapter. Allocation policies are versioned and registered in
+`allocation.py`; changes to an existing policy require a new version id (or new registered
+policy), conservation and determinism tests, and recorded parameters. Changes to the SCI
+arithmetic require new tests for units, missing-input behaviour and hash stability.
 
 ## Release checklist
 

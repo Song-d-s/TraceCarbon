@@ -29,8 +29,8 @@ below are copied from real runs, not projections.
 |---|---|---|---|
 | 0 — Environment and skills | Done | Inspected the runtime, skill catalogue and existing files; recorded findings in [SKILLS_AND_TOOLING.md](SKILLS_AND_TOOLING.md) | Only `ui-ux-pro-max` and `no-ai-design-slop` skill files were present to read; other catalogue skills were not on disk and are recorded honestly |
 | 1 — Research and product validation | Done (with caveat) | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy / Perf Sentinel; cloud provider carbon interfaces; licence, upstream activity, demand and proceed decision | [RESEARCH.md](RESEARCH.md) (incl. §6 addendum), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). **Caveat:** demand validation is indirect only — no user interviews or usage data; see RESEARCH.md §6.4 |
-| 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policy, incomplete-SCI refusal, 14 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
-| 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, `concurrent-equal-share/v1` allocation with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
+| 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policies, incomplete-SCI refusal, 15 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
+| 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, versioned allocation policy registry (`concurrent-equal-share/v1` default + `cpu-time-weighted/v1`) with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
 | 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v1, five working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was also imported, and the Kepler fetcher was run against a real Prometheus 3.17.0 (see *Real-world validation* in §3), which exposed and fixed a CodeCarbon timestamp-offset trap and a PowerJoular sentinel-row bug. The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed on Edge, Playwright Chromium and Playwright Firefox (the last two both locally and in CI against the Compose stack); 22 screenshots in `docs/screenshots/`, 44 per Chromium+Firefox run |
 | 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows. The Kepler fetcher is the only outbound HTTP client in the package: no redirects, no URL credentials, bounded timeout and response size (see §7) |
@@ -42,7 +42,7 @@ below are copied from real runs, not projections.
 
 | Command | Result |
 |---|---|
-| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **229 passed**, 1 warning, **95.51 %** coverage (threshold 75 %) — after the real-world validation pass added the PowerJoular sentinel and `utc_offset` tests (Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
+| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **241 passed**, 1 warning, **95.61 %** coverage (threshold 75 %) — after the v0.2 allocation-policy pass (real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
 | `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the same paths |
 | `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`40 files already formatted`). Enforced in CI |
 | `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 23 source files` |
@@ -76,6 +76,8 @@ Workflow runs observed through the GitHub API:
 | CI `52493864739` (commit `af93eee`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording the Kepler fetcher run |
 | CI `52498285690` (commit `a8fd08e`) | push to `main` | **Success** — all six jobs green; first run with **browser e2e in CI (Chromium + Firefox) against the live Compose stack**. Docker job: smoke `health=ok spans=20 observations=30 allocations=20 sci_reports=1`, `smoke ok: traces=4 sci=62.5 gCO2e`, e2e *"routes rendered, interactions worked, no console errors, no serious/critical axe violations."* for both browsers, `e2e-screenshots` artifact uploaded (18,139,483 bytes, artifact ID `18135930137`) |
 | CI `52498868427` (commit `97742bb`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording the browser e2e pass and run `52498285690`. (This table itself was updated in the next docs-only commit.) |
+| CI `52499368545` (commit `3306e94`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52498868427` |
+| CI `52699985657` (commit `a899a4a`, includes `7143614`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the `utc_offset` option, PowerJoular sentinel handling and the real-world validation docs |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -387,6 +389,31 @@ directory; the live demo server on port 8420 was not touched.
 * **Kepler exporter:** needs eBPF/BTF and RAPL; the WSL2 kernel exposes no
   `/proc/sys/kernel/btf/vmlinux` and no powercap, so no Kepler DaemonSet was run.
 
+### v0.2 allocation policies pass (2026-12-30)
+
+Implemented the versioned policy registry in `allocation.py` and added
+`cpu-time-weighted/v1` alongside the unchanged default `concurrent-equal-share/v1`
+(see [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) ADR-015 and
+[MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md) §4). Executed:
+
+* full suite: **241 passed**, **95.61 %** coverage (`pytest -q --cov=tracecarbon`);
+* `ruff check`, `ruff format --check` and `mypy` clean across the same paths as CI;
+* new tests cover: registry metadata and default ordering; weighted split arithmetic
+  with `tracecarbon.cpu_time_ms` and with the documented duration proxy; fallback for
+  zero, negative, string, boolean, `NaN`, `Inf` and `None` attribute values; identical
+  results to equal share when durations are equal; conservation and determinism for both
+  policies across overlapping spans; unknown policy rejection; `policy_parameters`
+  recorded on run and records; legacy payloads without `policy_parameters` still
+  validating; switching policies in storage leaving no double-counted shares and runs as
+  append-only history; CLI `allocate --policy` (exit 2 and no stdout on unknown policy);
+  API `GET /api/v1/allocation-policies`, `policy` query filter and `POST
+  /api/v1/allocations/run` with `{"policy": "cpu-time-weighted/v1"}` (the seeded demo's
+  806 allocation records were replaced by the weighted run's records; the allocation
+  total stayed equal because both policies conserve the same observation energy).
+* Not changed: the React UI still runs the default policy from the Trace detail page and
+  has no policy selector; its text names `concurrent-equal-share/v1` when describing the
+  default. Adding a UI selector is a follow-up, not claimed here.
+
 ### Browser e2e pass: Chromium and Firefox, local and in CI (2026-12-29)
 
 `apps/web/e2e/ui-check.mjs` no longer assumes a local Edge/Chrome install. It now:
@@ -483,7 +510,7 @@ log):
 | Units, schemas, evidence classes | `tests/` | Unit conversion factors, evidence-class derivation matrix, schema validation, request/response models |
 | OTLP decoding and redaction | `tests/` | Protobuf and JSON OTLP traces, gzip `Content-Encoding` and bounded decompression, hex ID normalisation, allow-list and sensitive-key dropping, configurable literal redaction patterns and extra span allow-list keys via environment, truncation, malformed input |
 | Correlation | `tests/` | Tier precedence, strict container scoping, host-conflict refusal, ambiguous (incl. conflicting-target) and unmatched cases |
-| Allocation | `tests/` | Half-open windows, uniform power, equal share, overlapping-window skip, stronger-tier precedence, conservation identity, quality cap, determinism, recomputation |
+| Allocation | `tests/` | Half-open windows, uniform power, equal share, versioned policy registry, `cpu-time-weighted/v1` attribute/proxy weights and fallback validation, parameter recording, cross-policy replacement without double counting, legacy payloads, overlapping-window skip, stronger-tier precedence, conservation identity for both policies, quality cap, determinism, recomputation |
 | SCI | `tests/` | Formula, unit normalisation, incomplete inputs with no result, evidence warnings, report hash, Markdown export, API validation |
 | Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database, series coverage gaps (merging half-open windows, truncation), correlated-trace projection |
 | Compose / CI smoke | `.github/workflows/ci.yml` | Build, Trivy scan, compose config, full Compose stack on the runner (feeder exit 0, health counts, 4 live traces, complete synthetic SCI report), teardown |
@@ -531,17 +558,17 @@ Prometheus are recorded in §3 and are not part of the automated suite.
 | Sample service emits real OpenTelemetry traces | Met | `apps/demo-service` with OTel SDK 1.46.2; real OTLP/HTTP traces observed (5 spans per checkout) |
 | Verified measurement source or documented import adapter supplies observations | Met (partly real) | Five working adapters. Real CodeCarbon 3.3.3 `emissions.csv` and PowerJoular 2.0.0 Windows CSV (system and process) were imported, exposing and fixing a CodeCarbon timezone trap (`--utc-offset`) and PowerJoular `-1.0000` sentinel rows; the Kepler fetcher ran against a real Prometheus 3.17.0. Scaphandre and a live Kepler exporter could not run on this host (no RAPL/powercap/BTF); their formats are still verified against format-faithful snapshots only |
 | Trace-to-measurement correlation works on the demo | Met | Seeded demo and live feeder run both correlated spans to container/host-scoped observations |
-| At least one allocation policy implemented, explained, tested | Met | `concurrent-equal-share/v1`, with conservation and limitations in [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md) |
+| At least one allocation policy implemented, explained, tested | Met | Two versioned policies: `concurrent-equal-share/v1` (default) and `cpu-time-weighted/v1`, with conservation, parameters, assumptions and limitations in [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md); registry listed via API and CLI |
 | Raw measurements, estimates, allocations, SCI results visibly distinguished | Met | Evidence classes, badges, labels, UI pages, CSV/Markdown exports |
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 229 Python (95.51 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (run `52498285690`) |
+| Unit, integration, UI tests pass | Met | 241 Python (95.61 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest run `52699985657`; browser e2e run `52498285690`) |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands, including `--utc-offset`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52482514976`, with the Kepler fetcher and 220 tests; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
+| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52699985657`, commit `a899a4a`; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
 
@@ -611,6 +638,16 @@ Prometheus are recorded in §3 and are not part of the automated suite.
     with `--utc-offset +05:30`). TraceCarbon never guesses the producing host's timezone:
     the default stays UTC, and operators pass `--utc-offset` / `utc_offset` (or export
     with explicit offsets). PowerJoular 2.0.0's Unix-epoch timestamps are unaffected.
+17. **`cpu-time-weighted/v1` is a model, not a measurement.** A span's weight is the
+    self-reported `tracecarbon.cpu_time_ms` attribute when it is a positive finite number,
+    otherwise its wall-clock duration as a documented CPU-time proxy. The attribute may be
+    missing, coarse or wrong, and duration includes waiting and I/O. Weights only divide an
+    observation's slice energy proportionally; they are not energy and are not comparable
+    across observations or runs. A full allocation run leaves every stored share from the
+    selected policy; a windowed run replaces only the observations it touches, so untouched
+    observations can keep shares from an earlier run or policy (records carry their own
+    policy; filter with `GET /api/v1/allocations?policy=<id>`). Earlier runs remain in run
+    history, and the UI has no policy selector yet.
 
 ## 8. Roadmap (based on validated gaps)
 
@@ -623,40 +660,44 @@ Prometheus are recorded in §3 and are not part of the automated suite.
   Compose stack (screenshots uploaded as an artifact); real-world validation against
   CodeCarbon 3.3.3, PowerJoular 2.0.0 and Prometheus 3.17.0 with fixes for PowerJoular
   `-1.0000` sentinel rows and the new `--utc-offset` / `utc_offset` option for timezone-less
-  timestamps.
-* **Now (v0.1.x):** harden and document the v0.1 line from real usage; optional fetch UI on
-  the Integrations page; optional Scaphandre live Prometheus query and JSON exporter import;
-  optional WebKit/Safari browser coverage; validate Scaphandre/Kepler adapters against live
-  output on a Linux host with RAPL/powercap and BTF.
-* **Next (v0.2):** pluggable allocation policies (e.g. CPU-time weighted share) behind the
-  same conservation checks; multi-window allocation summaries per service; optional
-  token/auth for the API; CSV export of observations and allocations; operator retention
-  tooling (prune by age).
+  timestamps; versioned allocation policy registry (`concurrent-equal-share/v1` default
+  unchanged, new `cpu-time-weighted/v1` with recorded `policy_parameters` and
+  `span_weight`/`span_weight_source`), `GET /api/v1/allocation-policies`, `--policy` on
+  `tracecarbon allocate`, policy filter on `GET /api/v1/allocations`, and single-current-
+  share replacement across policies without double counting.
+* **Now (v0.1.x / v0.2):** harden and document the v0.1 line from real usage; optional fetch
+  UI on the Integrations page; optional Scaphandre live Prometheus query and JSON exporter
+  import; optional WebKit/Safari browser coverage; validate Scaphandre/Kepler adapters
+  against live output on a Linux host with RAPL/powercap and BTF; optional policy selector
+  in the web UI.
+* **Next (v0.2):** multi-window allocation summaries per service; optional token/auth for
+  the API; CSV export of observations and allocations; operator retention tooling (prune
+  by age).
 * **Later:** adopt GSF SCI-for-OTel conventions if and when they reach a stable status;
   support Collector-side sampling/provenance notes; optional cloud-bill reconciliation
   import kept separate from measurement evidence.
 
 ## 9. Next concrete task
 
-The browser e2e, Kepler-fetcher and real-world validation items (CodeCarbon 3.3.3,
-PowerJoular 2.0.0, Prometheus 3.17.0) are complete. **Start the v0.2 line** with pluggable
-allocation policies behind the existing conservation checks:
+The v0.2 allocation-policy item is complete (registry, `cpu-time-weighted/v1`,
+`policy_parameters`, API listing/filter, CLI `--policy`, cross-policy replacement without
+double counting, tests and methodology docs; ADR-015). The next v0.2 item is
+**multi-window allocation summaries per service**:
 
-1. Design a policy registry keyed by versioned policy name (keeping
-   `concurrent-equal-share/v1` as the default and unchanged for existing runs), with a
-   candidate `cpu-time-weighted/v1` that weights each correlated span by span duration (or
-   a documented admissible CPU-time proxy) within the same observation's correlated span
-   set and still enforces `sum(allocated) <= energy_available_joules` with conservation and
-   deterministic hashing.
-2. Add policy metadata to allocation records (`policy` is already stored; add documented
-   parameters), API/CLI selection on `POST /api/v1/allocations/run` and
-   `tracecarbon allocate`, tests for conservation, determinism, round-tripping existing
-   runs, and a short methodology section in [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md).
-3. Record the chosen weight semantics honestly as a model, not a measurement.
+1. Specify what a service-level summary means across several allocation runs/windows:
+   sum current per-span shares per service and window, keep observation ids/run ids and
+   policy as provenance, and never combine shares from different policies or overlapping
+   observation windows.
+2. Add a read-only service/allocation breakdown endpoint and CLI query that reports
+   allocated joules per service and allocation window, with unattributed energy and the
+   policy metadata shown alongside; keep incomplete windows explicit.
+3. Cover it with conservation/overlap tests and document the semantics in
+   [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md) and
+   [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Follow-ups after that: optional fetch UI on the Integrations page (the Kepler API/CLI
-fetcher is not wired into the browser UI yet), optional Scaphandre live Prometheus
-querying/JSON export, pagination/retention tooling, validation against live Scaphandre and
-Kepler output on a Linux host with RAPL/powercap and BTF, and the remaining v0.2 items in §8.
-Documentation-only updates are not a task; each change ships with tests, an updated
-CHANGELOG entry and a green CI run recorded here.
+Follow-ups after that: optional policy selector and fetch UI in the web UI (the API/CLI
+fetcher and policy selection are not wired into the browser UI yet), optional Scaphandre
+live Prometheus querying/JSON export, token/auth, CSV export, retention tooling,
+validation against live Scaphandre and Kepler output on a Linux host with RAPL/powercap
+and BTF, and the remaining v0.2 items in §8. Documentation-only updates are not a task;
+each change ships with tests, an updated CHANGELOG entry and a green CI run recorded here.

@@ -11,6 +11,7 @@ from typing import Any
 
 from . import __version__
 from .adapters import AdapterError, ImportOptions, adapter_info
+from .allocation import DEFAULT_POLICY_ID, AllocationPolicyError, allocation_policies
 from .fetch import (
     DEFAULT_KEPLER_METRIC,
     DEFAULT_KEPLER_ZONE,
@@ -240,7 +241,11 @@ def cmd_allocate(args: argparse.Namespace) -> int:
             db,
             window_start=_dt(args.window_start, "--window-start"),
             window_end=_dt(args.window_end, "--window-end"),
+            policy=args.policy,
         )
+    except AllocationPolicyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     finally:
         db.close()
     print(_json({"run": run.model_dump(mode="json"), "records_stored": len(records)}))
@@ -472,6 +477,12 @@ def build_parser() -> argparse.ArgumentParser:
     _common_db(p_alloc)
     p_alloc.add_argument("--window-start")
     p_alloc.add_argument("--window-end")
+    policy_ids = ", ".join(p.id for p in allocation_policies())
+    p_alloc.add_argument(
+        "--policy",
+        default=DEFAULT_POLICY_ID,
+        help=f"allocation policy id (default: {DEFAULT_POLICY_ID}; supported: {policy_ids})",
+    )
     p_alloc.set_defaults(func=cmd_allocate)
 
     p_sci = sub.add_parser("sci", help="SCI calculation")

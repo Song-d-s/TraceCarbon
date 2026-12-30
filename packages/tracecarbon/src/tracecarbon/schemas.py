@@ -434,6 +434,7 @@ class AllocationRecord(_Model):
     run_id: str
     policy: str = ALLOCATION_POLICY_ID
     policy_version: str = "1"
+    policy_parameters: dict[str, Any] = Field(default_factory=dict)
     observation_ids: list[str]
     trace_id: str
     span_id: str
@@ -464,6 +465,7 @@ class AllocationRun(_Model):
     run_id: str
     policy: str = ALLOCATION_POLICY_ID
     policy_version: str = "1"
+    policy_parameters: dict[str, Any] = Field(default_factory=dict)
     window_start: datetime
     window_end: datetime
     created_at: datetime = Field(default_factory=utcnow)

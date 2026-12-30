@@ -8,6 +8,25 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Pluggable allocation policies (v0.2).** A versioned policy registry in
+  `tracecarbon.allocation` with frozen `AllocationPolicy` entries, `register_policy`,
+  `get_policy`, `allocation_policies` and `policy_registry_info`. The default remains
+  `concurrent-equal-share/v1` (unchanged id, version, basis, assumptions and equal-share
+  behaviour). Added `cpu-time-weighted/v1`: each slice's energy is divided among active
+  eligible spans in proportion to their weight; the weight is the positive finite
+  `tracecarbon.cpu_time_ms` span attribute in milliseconds when present, otherwise the
+  span's wall-clock duration in milliseconds as a documented CPU-time proxy. Weights are a
+  model, not a measurement, and are only relative within one slice. `AllocationRun` and
+  `AllocationRecord` now carry `policy_parameters` (e.g. `cpu_time_attribute`,
+  `weight_unit`, `fallback_weight_basis`) and each record's `inputs` includes
+  `span_weight` and `span_weight_source` (`cpu_time_attribute` or `duration_proxy`).
+  Unknown policy ids raise `AllocationPolicyError` (API `422`, CLI exit `2`).
+  `GET /api/v1/allocation-policies` lists the registry; `tracecarbon allocate --policy
+  <id>` and `POST /api/v1/allocations/run` with `{"policy": "<id>"}` select a policy;
+  `GET /api/v1/allocations?policy=<id>` filters stored shares. Stored records without
+  `policy_parameters` still validate (default `{}`). Documented in
+  [docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md) §4 and
+  ADR-015.
 * **`utc_offset` import option** (`--utc-offset` on `tracecarbon import`, `utc_offset` form
   field on `POST /api/v1/import`, `ImportOptions.utc_offset`; `Z`, `±HH:MM` or `±HHMM`,
   range −14:00..+14:00) for timezone-less timestamps in CodeCarbon, PowerJoular ISO and
@@ -84,6 +103,13 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Changed
 
+* **Allocation replacement is policy-independent.** `Database.replace_allocations` now
+  deletes the current allocation rows for every observation a run touches, regardless of
+  which policy produced them, so switching policy (for example from
+  `concurrent-equal-share/v1` to `cpu-time-weighted/v1`) replaces shares instead of
+  adding a second set that would double count in totals. Windowed runs affect only the
+  observations they touch. Allocation runs stay append-only history; records carry their
+  own `policy` and `policy_parameters`.
 * `ImportOptions.metric` now defaults to `None` instead of a Kepler metric name. Kepler
   still defaults to `kepler_container_cpu_joules_total` inside its parser; the CLI and API
   pass `--metric` through unchanged so Scaphandre can import all supported metrics present.
@@ -95,6 +121,18 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Allocation-policy pass, 2026-12-30: local **241 Python tests passed**, 95.61 % coverage,
+  ruff check/format and mypy clean. Tests cover registry metadata, weighted split
+  arithmetic with the CPU-time attribute and the duration proxy, invalid attribute
+  fallback (`0`, negatives, strings, booleans, `NaN`, `Inf`, `None`), equal-duration
+  equivalence with equal share, conservation and determinism for both policies,
+  cross-policy storage replacement without double counting, legacy payload loading,
+  CLI `--policy` and unknown-policy exit 2, and API policy listing/filter/run. The demo's
+  default-policy allocations (806 records) were replaced by a `cpu-time-weighted/v1` run
+  with the same allocated total. The web UI was not changed and has no policy selector yet.
+* GitHub Actions run `52699985657` (commit `a899a4a`, including `7143614`): all six jobs
+  green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke
+  test + Chromium/Firefox e2e); Dependency review skipped on push.
 * Real-tool validation, 2026-12-29/30: CodeCarbon 3.3.3 `emissions.csv` from a real tracked
   run imported as `estimated` (37.352441 J; timestamp fixed with `--utc-offset +05:30`);
   PowerJoular 2.0.0 official Windows build: system CSV imported 5 measured intervals, and the
