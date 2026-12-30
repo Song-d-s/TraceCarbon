@@ -59,7 +59,7 @@ live in pure modules.
 | Storage | `storage.py` | SQLite `Database`, numbered migrations, parameterised queries |
 | Demo | `demo.py` | Deterministic synthetic dataset, guarded seeding/reset |
 | Service | `service.py` | Orchestration used by both CLI and API; overview, traces, allocations |
-| API | `api/app.py` | FastAPI factory, routes, validation, static UI mount, security headers |
+| API | `api/app.py`, `api/auth.py` | FastAPI factory, routes, validation, optional bearer-token gate, static UI mount, security headers |
 | CLI | `cli.py` | `serve`, `import`, `fetch kepler`, `correlate`, `allocate`, `allocations`, `sci calculate`, `adapters`, `demo`, `status` |
 | Web UI | `apps/web` | React + TypeScript + Vite SPA |
 | Demo service | `apps/demo-service` | OTel-instrumented FastAPI service that exports OTLP/HTTP spans |
@@ -106,6 +106,15 @@ live in pure modules.
 
 All application routes are under `/api/v1` (OpenAPI at `/openapi.json`, Swagger at
 `/docs`). The OTLP route uses the protocol-standard path `/v1/traces`.
+
+**Optional authentication.** When `TRACECARBON_API_TOKEN` (or `create_app(api_token=...)`)
+is set, the outermost HTTP middleware requires `Authorization: Bearer <token>` on every
+request under `/api`/`/api/*` and `/v1`/`/v1/*` before routing, reading the body or opening
+the database, and compares the credential with `hmac.compare_digest`. Missing or wrong
+credentials get `401` with `WWW-Authenticate: Bearer realm="TraceCarbon"`. `/docs`,
+`/redoc`, `/openapi.json` and the static UI files remain public; the OpenAPI document
+then includes the `BearerAuth` security scheme and a top-level security requirement. With
+the variable unset or empty nothing changes. See [SECURITY.md](SECURITY.md).
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -186,7 +195,10 @@ obtained. The synthetic-data banner is persistent and cannot be dismissed.
   package; `docker-compose.yml` runs TraceCarbon with an OpenTelemetry Collector and the
   instrumented demo service. The compose file is statically checked; see
   [PROJECT_STATUS.md](PROJECT_STATUS.md) for what was executed.
-* **Reverse proxy:** required for TLS/auth if not bound to localhost.
+* **Reverse proxy:** required for TLS and per-user authentication if not bound to
+  localhost. The built-in optional shared bearer token (`TRACECARBON_API_TOKEN`) covers
+  `/api/*` and `/v1/*` and is forwarded by the Compose Collector, feeder and health checks,
+  but it is not a substitute for TLS, user accounts or an audit log.
 
 ## What is deliberately not in the architecture
 

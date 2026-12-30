@@ -29,7 +29,7 @@ below are copied from real runs, not projections.
 |---|---|---|---|
 | 0 — Environment and skills | Done | Inspected the runtime, skill catalogue and existing files; recorded findings in [SKILLS_AND_TOOLING.md](SKILLS_AND_TOOLING.md) | Only `ui-ux-pro-max` and `no-ai-design-slop` skill files were present to read; other catalogue skills were not on disk and are recorded honestly |
 | 1 — Research and product validation | Done (with caveat) | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy / Perf Sentinel; cloud provider carbon interfaces; licence, upstream activity, demand and proceed decision | [RESEARCH.md](RESEARCH.md) (incl. §6 addendum), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). **Caveat:** demand validation is indirect only — no user interviews or usage data; see RESEARCH.md §6.4 |
-| 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policies, incomplete-SCI refusal, 16 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
+| 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policies, incomplete-SCI refusal, 17 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, versioned allocation policy registry (`concurrent-equal-share/v1` default + `cpu-time-weighted/v1`) with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
 | 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v2 (current-state `allocation_unattributed` backfilled from run history), five working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was also imported, and the Kepler fetcher was run against a real Prometheus 3.17.0 (see *Real-world validation* in §3), which exposed and fixed a CodeCarbon timestamp-offset trap and a PowerJoular sentinel-row bug. The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed on Edge, Playwright Chromium and Playwright Firefox (the last two both locally and in CI against the Compose stack); 22 screenshots in `docs/screenshots/`, 44 per Chromium+Firefox run |
@@ -42,7 +42,7 @@ below are copied from real runs, not projections.
 
 | Command | Result |
 |---|---|
-| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **251 passed**, 1 warning, **95.72 %** coverage (threshold 75 %) — after the v0.2 multi-window allocation breakdown pass (allocation-policy pass: 241 passed / 95.61 %; real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
+| `python -m pytest -q --cov=tracecarbon --cov-report=term-missing --cov-fail-under=75` | **276 passed**, 1 warning, **96.02 %** coverage (threshold 75 %) — after the optional API authentication pass (multi-window allocation breakdown pass: 251 passed / 95.72 %; allocation-policy pass: 241 passed / 95.61 %; real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
 | `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the same paths |
 | `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`41 files already formatted`). Enforced in CI |
 | `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 23 source files` |
@@ -392,6 +392,31 @@ directory; the live demo server on port 8420 was not touched.
 * **Kepler exporter:** needs eBPF/BTF and RAPL; the WSL2 kernel exposes no
   `/proc/sys/kernel/btf/vmlinux` and no powercap, so no Kepler DaemonSet was run.
 
+### v0.2 optional API authentication pass (2026-12-30)
+
+Implemented opt-in shared bearer-token authentication (`TRACECARBON_API_TOKEN` or
+`create_app(api_token=...)`, `tracecarbon.api.auth`, ADR-017) for `/api`, `/api/*`, `/v1`
+and `/v1/*`, plus Compose/Collector/feeder/health-check forwarding. Executed:
+
+* full suite: **276 passed**, **96.02 %** coverage (`pytest -q --cov=tracecarbon`); 25 new
+  tests in `tests/test_auth.py`;
+* `ruff check`, `ruff format --check` (`43 files already formatted`) and `mypy` clean across
+  the same paths as CI;
+* new tests cover: auth disabled when unset/empty (and explicit `api_token=""`), token
+  validation (minimum 16 chars, printable ASCII only, no whitespace/control characters),
+  explicit argument precedence over the environment, `Bearer`/`bearer`/`BEARER` parsing with
+  extra spaces and rejection of other schemes, embedded-newline rejection, constant-time
+  comparison helper, missing/wrong/malformed tokens → identical `401` JSON with
+  `WWW-Authenticate: Bearer realm="TraceCarbon"` plus security headers on `/api/*` and
+  `/v1/traces` (nothing stored, unknown `/api/*` paths return `401` before routing), valid
+  token access to health, OTLP protobuf ingestion, allocation breakdown and policy routes,
+  POST routes (with the route's own 422 only after auth), public `/`, `/docs`, `/redoc` and
+  `/openapi.json` (with `BearerAuth` scheme and top-level security only when enabled, never
+  containing the token), invalid configuration raising `ValueError` before creating the
+  database, and `tracecarbon serve` printing an error without the token value and exiting 2;
+* not changed: the React UI has no token prompt, so its API calls receive `401` in token
+  mode unless a reverse proxy injects the header; unauthenticated mode is unchanged.
+
 ### v0.2 multi-window allocation breakdown pass (2026-12-30)
 
 Implemented the read-only per-service breakdown across observation windows
@@ -591,7 +616,7 @@ Prometheus are recorded in §3 and are not part of the automated suite.
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 251 Python (95.72 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest run `52709288911`, commit `73fc669`; browser e2e first on `52498285690`) |
+| Unit, integration, UI tests pass | Met | 276 Python (96.02 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest run `52709288911`, commit `73fc669`; browser e2e first on `52498285690`) |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
@@ -608,8 +633,11 @@ Prometheus are recorded in §3 and are not part of the automated suite.
    requirements file pins the lower bound; the local run used FastAPI 0.168.5, and the
    Compose build resolved the same minimum-range requirement successfully on the pass
    date.
-3. **No authentication/TLS.** Local-first by design; exposing the API requires an
-   authenticating reverse proxy. `/docs`, `/redoc` and `/openapi.json` are exempt from CSP.
+3. **Authentication is opt-in, single-token only; no TLS.** Local-first by default.
+   `TRACECARBON_API_TOKEN` gates `/api/*` and `/v1/*` but has no users, roles, expiry,
+   revocation list or audit log, and the bundled UI/`/docs` have no token prompt; exposing
+   the API still requires TLS and an authenticating reverse proxy. `/docs`, `/redoc` and
+   `/openapi.json` are exempt from CSP.
 4. **CSP allows inline styles.** Required by the current React inline `style` usage.
 5. **Correlation and allocation are energy/time models over trace timing and resource
    identity.** They do not measure per-span hardware energy; GPU, memory, embodied hardware
@@ -635,10 +663,11 @@ Prometheus are recorded in §3 and are not part of the automated suite.
    direct measurement. Green Metrics Tool and Spanergy adapters are listed as `planned`
    with no parser.
    **Fetch SSRF boundary:** `POST /api/v1/fetch/kepler` makes the TraceCarbon process issue
-   an HTTP GET to a caller-supplied URL. Like the rest of the API it has no authentication,
-   so anyone who can reach the API can ask it to probe internal HTTP hosts. Keep the default
-   `127.0.0.1` bind, restrict the route at a reverse proxy for shared deployments, and do
-   not expose it to untrusted networks. Only `http`/`https` URLs are accepted; credentials in
+   an HTTP GET to a caller-supplied URL. It is covered by `TRACECARBON_API_TOKEN` when auth
+   is enabled, but without that token anyone who can reach the API can ask it to probe
+   internal HTTP hosts. Keep the default `127.0.0.1` bind, enable the token and/or restrict
+   the route at a reverse proxy for shared deployments, and do not expose it to untrusted
+   networks. Only `http`/`https` URLs are accepted; credentials in
    URLs, redirects, query strings on the base URL, responses over `TRACECARBON_MAX_IMPORT_BYTES`
    (default 25 MiB) and fetch durations over 60 s are refused. Private-address blocking is
    deliberately not applied because local Prometheus endpoints are the primary use case.
@@ -707,37 +736,41 @@ Prometheus are recorded in §3 and are not part of the automated suite.
   share replacement across policies without double counting; read-only per-service
   multi-window allocation breakdown (`tracecarbon allocations`,
   `GET /api/v1/allocations/by-service`) with policy-aware totals, unattributed energy,
-  unallocated observations, migration v2 (`allocation_unattributed`) and ADR-016.
+  unallocated observations, migration v2 (`allocation_unattributed`) and ADR-016;
+  optional single-token bearer authentication for `/api/*` and `/v1/*`
+  (`TRACECARBON_API_TOKEN`, constant-time comparison, OpenAPI `BearerAuth`, Compose
+  Collector/feeder/health-check forwards, ADR-017).
 * **Now (v0.1.x / v0.2):** harden and document the v0.1 line from real usage; optional fetch
   UI on the Integrations page; optional policy selector and by-service breakdown view in
   the web UI; optional Scaphandre live Prometheus query and JSON exporter import; optional
   WebKit/Safari browser coverage; validate Scaphandre/Kepler adapters against live output
   on a Linux host with RAPL/powercap and BTF.
-* **Next (v0.2):** optional token/auth for the API; CSV export of observations and
-  allocations; operator retention tooling (prune by age).
+* **Next (v0.2):** CSV export of observations and allocations; operator retention tooling
+  (prune by age).
 * **Later:** adopt GSF SCI-for-OTel conventions if and when they reach a stable status;
   support Collector-side sampling/provenance notes; optional cloud-bill reconciliation
   import kept separate from measurement evidence.
 
 ## 9. Next concrete task
 
-The v0.2 multi-window allocation breakdown item is complete
-(`service.allocation_by_service`, `GET /api/v1/allocations/by-service`, `tracecarbon
-allocations`, `allocation_unattributed` migration v2 with backfill, per-policy totals,
-explicit unattributed and unallocated observations, tests, docs and ADR-016). The next
-v0.2 roadmap item is **optional token/auth for the API**:
+The v0.2 optional API authentication item is complete (`TRACECARBON_API_TOKEN` /
+`create_app(api_token=...)`, `tracecarbon.api.auth`, outermost bearer-token gate on
+`/api/*` and `/v1/*` including health and OTLP, constant-time comparison, `401` with
+`WWW-Authenticate`, OpenAPI `BearerAuth`, Compose Collector/feeder/health-check
+forwarding, startup validation and `serve` exit 2, tests, docs and ADR-017). The next
+v0.2 roadmap item is **CSV export of observations and allocations**:
 
-1. Specify an opt-in authentication mode (for example a bearer token or basic auth set by
-   environment variable) that leaves the default local-first, unauthenticated behaviour
-   unchanged unless configured; document that `/api/v1/health`, `/docs` and the web UI
-   need a defined policy and that the Kepler fetch route is operator-only.
-2. Apply the check consistently to API routes (and OTLP intake if configured), return
-   `401` with a constant-time comparison, add tests for unauthenticated vs authenticated
-   requests and misconfiguration, and document least-privilege deployment and token
-   rotation.
-Follow-ups after that: optional policy selector and by-service breakdown view in the web
-UI (the API/CLI already expose them), optional fetch UI on the Integrations page,
-Scaphandre live querying/JSON exporter, CSV export, retention tooling, and live validation
-against Scaphandre and Kepler output on a Linux host with RAPL/powercap and BTF.
-Documentation-only updates are not a task; each change ships with tests, an updated
-CHANGELOG entry and a green CI run recorded here.
+1. Add a deterministic CSV export path (CLI subcommand and, if useful, an API route) for
+   stored observations and current allocation shares, with stable column order and
+   explicit columns for source, unit, window, method/evidence class, quality, policy and
+   identity — never flattening raw measurements, derived metrics, allocations, estimates
+   and SCI results into one unlabelled table.
+2. Keep exports read-only and current-state (shares are policy-specific; do not sum
+   across policies or windows), document formulas/units and limitations, and add tests
+   for empty data, quoting/encoding, policy/window filters and CLI exit codes.
+Then: operator retention tooling (prune by age). Follow-ups after that: optional policy
+selector and by-service breakdown view in the web UI (the API/CLI already expose them),
+optional fetch UI on the Integrations page, Scaphandre live querying/JSON exporter, and
+live validation against Scaphandre and Kepler output on a Linux host with RAPL/powercap
+and BTF. Documentation-only updates are not a task; each change ships with tests, an
+updated CHANGELOG entry and a green CI run recorded here.

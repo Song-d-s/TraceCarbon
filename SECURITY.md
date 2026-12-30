@@ -9,9 +9,11 @@ TraceCarbon is pre-1.0; only the latest `main` is supported with security fixes.
 TraceCarbon is a **local-first** tool: it stores OpenTelemetry spans, measurement records,
 allocations and SCI reports in a SQLite file under the operator's control. By default the
 API binds to `127.0.0.1` and has no authentication, so the default deployment assumes a
-single trusted operator machine or a trusted private network. The OTLP receiver and the
-file-import endpoint accept untrusted input by nature and are written defensively
-(validated schemas, bounded sizes, request-scoped database handles).
+single trusted operator machine or a trusted private network. An optional shared bearer
+token (`TRACECARBON_API_TOKEN`) can protect `/api/*` and `/v1/*`; it is a gate, not a user
+system. The OTLP receiver and the file-import endpoint accept untrusted input by nature
+and are written defensively (validated schemas, bounded sizes, request-scoped database
+handles).
 
 ## What TraceCarbon does to reduce risk
 
@@ -39,19 +41,35 @@ file-import endpoint accept untrusted input by nature and are written defensivel
   default.
 * **No HTML injection of telemetry.** The web UI renders span names, attributes and notes as
   text, never as HTML.
+* **Optional API token.** Set `TRACECARBON_API_TOKEN` (or pass `api_token=` to
+  `create_app`) to require `Authorization: Bearer <token>` on every `/api/*` and `/v1/*`
+  request, including the health check, OTLP receiver and Kepler fetch route. Tokens must
+  be printable ASCII without whitespace and at least 16 characters; malformed values fail
+  startup. Comparison uses `hmac.compare_digest`, failures return `401` without reading
+  the body, and `/docs`, `/redoc`, `/openapi.json` and the static UI files stay public.
+  The Compose feeder, Collector and health checks forward the variable.
 * **Dependencies.** `pip-audit` and `npm audit` run in CI.
 
 ## Known limitations
 
-* **No authentication or authorisation.** Anyone who can reach the API can read all data,
-  post spans and import files. If you expose TraceCarbon beyond localhost, put it behind an
-  authenticating reverse proxy or private network.
+* **No per-user authentication, authorisation or audit trail.** Authentication is off by
+  default; when enabled it is one shared bearer token with no roles, expiry, revocation
+  list or read/write separation. Anyone with the token can read all data, post spans,
+  import files and call the fetch route. Keep the token secret, rotate it by restarting
+  with a new value, and use an authenticating reverse proxy plus TLS if you expose
+  TraceCarbon beyond localhost.
+* **Bundled UI has no token prompt.** Static UI files and `/docs` stay public, but API
+  calls from the browser receive `401` when the token is enabled. Put the site behind a
+  proxy that injects the bearer header, or keep the default unauthenticated mode for local
+  UI use.
 * **No TLS.** Terminate TLS in front of the API if traffic leaves the host.
-* **OTLP receiver accepts any well-formed span.** It does not verify the sender.
-* **Fetch route has no caller authentication or private-address blocking.** Anyone who can
-  reach `POST /api/v1/fetch/kepler` can make TraceCarbon request an arbitrary `http`/`https`
-  URL (SSRF risk). Keep the default `127.0.0.1` bind and restrict the route at a proxy or
-  network layer before exposing the API; see [docs/SECURITY.md](docs/SECURITY.md).
+* **OTLP receiver accepts any well-formed span.** When the token is enabled it requires
+  the bearer header, but it still does not verify which SDK or sender produced a span.
+* **Fetch route has no private-address blocking.** Callers need the API token when auth is
+  enabled, but anyone who can reach `POST /api/v1/fetch/kepler` (or who has the token) can
+  make TraceCarbon request an arbitrary `http`/`https` URL (SSRF risk). Keep the default
+  `127.0.0.1` bind and restrict the route at a proxy or network layer before exposing the
+  API; see [docs/SECURITY.md](docs/SECURITY.md).
 * **SQLite file is unencrypted** at rest; protect it with filesystem permissions.
 * **Redaction is heuristic.** A key name that does not match the patterns and is on the
   allow-list could still contain sensitive data; review your telemetry. Extra key

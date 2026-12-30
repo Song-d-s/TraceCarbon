@@ -8,6 +8,28 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Optional API bearer-token authentication (v0.2).** Set `TRACECARBON_API_TOKEN` (or
+  pass `api_token=` to `create_app`) to require `Authorization: Bearer <token>` on every
+  `/api`, `/api/*`, `/v1` and `/v1/*` request, including `/api/v1/health`, imports,
+  allocation/SCI writes, `POST /api/v1/fetch/kepler` and the OTLP receiver
+  `POST /v1/traces`. Unset/empty keeps the default local-first unauthenticated behaviour.
+  Tokens must be a single printable-ASCII string without whitespace and at least 16
+  characters; malformed values fail startup (`create_app` raises `ValueError`, `tracecarbon
+  serve` prints an error without the value and exits 2 before creating the database).
+  The gate runs in the outermost HTTP middleware before routing, body reading or database
+  access, compares with `hmac.compare_digest`, returns the same `401`
+  `{"detail": "authentication required"}` with `WWW-Authenticate: Bearer
+  realm="TraceCarbon"` and the normal security headers for missing/malformed/wrong
+  credentials, and never logs or echoes the token. `/docs`, `/redoc`, `/openapi.json` and
+  static UI files stay public; OpenAPI adds a `BearerAuth` security scheme and top-level
+  security requirement when auth is on. New `tracecarbon.api.auth` module
+  (`resolve_api_token`, `bearer_credential`, `token_matches`,
+  `AuthConfigurationError`). The Compose Collector exporter, feeder and TraceCarbon health
+  checks (also the Dockerfile `HEALTHCHECK`) forward `TRACECARBON_API_TOKEN` when set. The
+  bundled web UI has no token prompt, so its API calls receive `401` in token mode unless a
+  reverse proxy injects the header. Documented in [README.md](README.md),
+  [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md), `.env.example` and
+  ADR-017. One shared secret only: no users, roles, expiry, revocation list or audit log.
 * **Per-service multi-window allocation breakdown (v0.2).** Read-only
   `service.allocation_by_service`, exposed as `GET /api/v1/allocations/by-service`
   (filters `service`, `policy`, `start`, `end`) and `tracecarbon allocations`. It groups the
@@ -122,6 +144,12 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Changed
 
+* **Compose and Collector can forward the optional API token.** `docker-compose.yml` passes
+  `TRACECARBON_API_TOKEN` to the TraceCarbon service, the Collector, the feeder and the
+  health checks; `deploy/otel/collector.yaml` always sends an `Authorization: Bearer` header
+  (ignored when auth is off); `deploy/demo-measurements/send_examples.py` adds the header
+  when the variable is set; the Dockerfile and Compose health checks include it. With the
+  variable unset the stack behaves exactly as before.
 * **Database migration v2.** `allocations` stays the current-share table; a new
   `allocation_unattributed` table stores the current unattributed slice per observation.
   `Database.replace_allocations` clears stale slices for touched observations; existing v1
@@ -145,6 +173,17 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Optional API authentication pass, 2026-12-30: local **276 Python tests passed** (25 new
+  auth tests in `tests/test_auth.py`), ruff check/format and mypy clean. Tests cover token
+  validation (empty/disabled, minimum length, whitespace/control/non-ASCII rejection),
+  header parsing, constant-time comparison helper, 401s with security headers for missing,
+  malformed, wrong-scheme and wrong tokens on API and OTLP routes with nothing stored,
+  valid-token access to API/OTLP/breakdown/policy routes, public docs/OpenAPI/static UI and
+  the OpenAPI `BearerAuth` scheme, explicit `api_token` precedence and `""` disabling,
+  startup failure without creating the database, and the `serve` CLI error path. The
+  bundled web UI was not changed.
+* GitHub Actions run `52709806054` (commit `ca6bbb6`): all six jobs green,
+  documentation-only follow-up recording run `52709288911`.
 * GitHub Actions run `52709288911` (commit `73fc669`): all six jobs green (Python
   3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test +
   Chromium/Firefox e2e); Dependency review skipped on push. First run including the

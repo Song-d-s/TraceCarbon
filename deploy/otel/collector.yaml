@@ -20,6 +20,10 @@ exporters:
   otlp_http/tracecarbon:
     endpoint: http://tracecarbon:8420
     timeout: 5s
+    # Sent even when TraceCarbon runs without authentication (it then ignores the header).
+    # Set TRACECARBON_API_TOKEN on both services to protect the receiver.
+    headers:
+      Authorization: "Bearer ${env:TRACECARBON_API_TOKEN}"
     sending_queue:
       batch:
         enabled: true

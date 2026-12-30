@@ -34,6 +34,6 @@ VOLUME ["/data"]
 EXPOSE 8420
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/api/v1/health', timeout=4)"]
+    CMD ["python", "-c", "import os, urllib.request; token=os.environ.get('TRACECARBON_API_TOKEN',''); req=urllib.request.Request('http://127.0.0.1:8420/api/v1/health', headers={'Authorization': 'Bearer '+token} if token else {}); urllib.request.urlopen(req, timeout=4)"]
 
 CMD ["tracecarbon", "serve", "--db", "/data/tracecarbon.db", "--host", "0.0.0.0", "--port", "8420", "--web-dir", "apps/web/dist"]

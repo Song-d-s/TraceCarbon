@@ -9,13 +9,56 @@ details behind those statements and the reasoning for the alpha threat model.
 | Asset | Risk | Mitigation in v0.1.0 |
 |---|---|---|
 | Span attributes may contain secrets or personal data | Stored in SQLite and rendered in UI | Allow-list by key for span and resource attributes; sensitive-key patterns always dropped; strings truncated to 512 chars; UI renders as text only |
-| API reachable from other machines | No authentication | Default bind `127.0.0.1`; documented need for authenticating reverse proxy if exposed |
+| API reachable from other machines | No authentication by default | Default bind `127.0.0.1`; optional shared bearer token (`TRACECARBON_API_TOKEN`) on `/api/*` and `/v1/*` with constant-time comparison; documented need for TLS and authenticating reverse proxy if exposed |
 | Malicious import file / OTLP body | Parser crash, memory exhaustion | Pure parsers with explicit validation; 25 MB import cap; FastAPI/Pydantic request validation; malformed OTLP → HTTP 400 |
 | SQL injection | Dynamic queries | All values bound as parameters; dynamic SQL fragments are fixed strings; column allow-lists only |
 | Cross-site scripting | Telemetry rendered in browser | React escapes text; no `dangerouslySetInnerHTML`; strict CSP on API and bundled-UI responses; `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
 | Supply chain | Vulnerable Python/npm packages | Pinned ranges, lockfile for web, `pip-audit` and `npm audit` in CI, Dependabot, dependency review action |
 | Data exfiltration | Tool phones home | The package's only outbound client is the opt-in Kepler fetcher (`fetch.py`, CLI `fetch kepler`, `POST /api/v1/fetch/kepler`), which sends one GET to the operator-supplied Prometheus URL when invoked. Nothing runs on a timer, on startup or during other routes. The UI loads no external fonts, scripts or analytics |
-| Server-side request forgery (SSRF) | Calling the fetch route with an attacker-chosen URL | Fetch is an explicit route, not triggered by imported data or by spans; the API has no auth, so restrict `POST /api/v1/fetch/kepler` at the proxy/network layer for shared deployments and keep the default `127.0.0.1` bind. Only `http`/`https` URLs without credentials, query strings or fragments are accepted; redirects are refused; timeout (default 10 s, max 60 s) and response size (`TRACECARBON_MAX_IMPORT_BYTES`, default 25 MiB) are bounded. Private/loopback addresses are deliberately **not** blocked because a local Prometheus is the normal target; do not expose the fetch route to untrusted callers |
+| Server-side request forgery (SSRF) | Calling the fetch route with an attacker-chosen URL | Fetch is an explicit route, not triggered by imported data or by spans; enable `TRACECARBON_API_TOKEN` and/or restrict `POST /api/v1/fetch/kepler` at the proxy/network layer for shared deployments, and keep the default `127.0.0.1` bind. Only `http`/`https` URLs without credentials, query strings or fragments are accepted; redirects are refused; timeout (default 10 s, max 60 s) and response size (`TRACECARBON_MAX_IMPORT_BYTES`, default 25 MiB) are bounded. Private/loopback addresses are deliberately **not** blocked because a local Prometheus is the normal target; do not expose the fetch route to untrusted callers |
+
+## Optional API authentication
+
+Authentication is opt-in and configured when the app is created (environment is read at
+startup, so changing it needs a restart):
+
+| Setting | Effect |
+|---|---|
+| `TRACECARBON_API_TOKEN` | Shared bearer token. Unset or empty (`""`) keeps the default unauthenticated local mode. Must be one printable ASCII string with no whitespace and at least 16 characters. |
+| `create_app(..., api_token=...)` | Explicit override for embedders/tests; `""` disables auth, a non-empty value replaces the environment. |
+
+A malformed token (blank-only, whitespace or control characters, non-ASCII, or shorter
+than 16 characters) is a startup error: `create_app` raises `ValueError` and
+`tracecarbon serve` prints the reason and exits `2` before creating the database. The
+token value itself is never printed, logged, stored or echoed in responses.
+
+**Scope.** When a token is configured, every request whose path is `/api`, `/api/*`,
+`/v1` or `/v1/*` requires `Authorization: Bearer <token>` — this includes
+`/api/v1/health`, `/api/v1/fetch/kepler`, `/api/v1/import`, allocation/SCI writes and the
+OTLP receiver `POST /v1/traces`. The check runs in the outermost HTTP middleware before
+routing, dependency resolution or body reading; a rejected OTLP/import request cannot
+store or parse anything. `/docs`, `/redoc`, `/openapi.json` and the static UI files under
+`/` stay public because they contain no telemetry; the generated OpenAPI document
+advertises the `BearerAuth` scheme and top-level security requirement when auth is on.
+
+**Responses.** Missing, malformed, wrong-scheme or wrong credentials all return the same
+`401` with `{"detail": "authentication required"}` and the header
+`WWW-Authenticate: Bearer realm="TraceCarbon"`; the response also carries the normal
+security headers and `Cache-Control: no-store`. There is no distinction between "no token"
+and "wrong token". The credential is compared with `hmac.compare_digest` on UTF-8 bytes.
+
+**Limits and operations.** This is a single shared secret, not a user system: no roles,
+scopes, per-client tokens, expiry, revocation list, rate limiting or audit log. Anyone
+holding it can read all data, write OTLP/imports, rewrite allocations and call the fetch
+route. Generate random tokens with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`, keep them out of source
+control and logs, and send them only over TLS (terminate TLS at a reverse proxy;
+TraceCarbon itself has none). To rotate, generate a new token, update all clients (feeder,
+Collector, proxy, scripts) and restart the server; there is no overlap window. Because the
+bundled React UI has no token prompt, enabling the token while serving the UI causes the
+browser's API calls to receive `401`; either use a proxy that injects the bearer header for
+trusted users, or keep the default unauthenticated mode for local single-operator use. Do
+not put the token in a URL or query string.
 
 ## Attribute redaction
 
@@ -70,6 +113,9 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
   Fonts are bundled as local asset files (no data: font inlining), inline styles are allowed
   for React `style` attributes, and inline scripts are not allowed.
 * No CORS middleware is added: browser calls from another origin are blocked by default.
+* Optional bearer-token authentication (`TRACECARBON_API_TOKEN`) guards `/api/*` and
+  `/v1/*` before routing or body reads, returns `401` with constant-time comparison, and is
+  described in "Optional API authentication" above.
 * Import size cap: `TRACECARBON_MAX_IMPORT_BYTES` (default 25 MiB) enforced by the API
   multipart handler and by the CLI before reading a file.
 * OTLP body cap: `TRACECARBON_MAX_OTLP_BYTES` (default 25 MiB) bounds both the raw request
@@ -90,13 +136,17 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
 
 ## Known gaps (deliberate for alpha)
 
-* No authentication, authorisation, multi-tenancy or audit log of who read what.
+* Authentication is off by default and, when enabled, is only one shared bearer token: no
+  per-user accounts, authorisation/roles, multi-tenancy, expiry, revocation or audit log of
+  who read what. The static UI and `/docs` have no token prompt or login.
 * No TLS.
 * SQLite file is not encrypted at rest.
 * No rate limiting (the API is intended for local/trusted-network use).
-* OTLP receiver does not authenticate senders.
-* The fetch route does not authenticate callers and does not block private/loopback/link-local
-  target addresses (SSRF boundary); it is intended for local/trusted-network use only.
+* The OTLP receiver checks the shared bearer token when configured but does not verify
+  which SDK or sender produced a span.
+* When the token is disabled (the default), the fetch route does not authenticate callers.
+  It never blocks private/loopback/link-local target addresses (SSRF boundary), so it is
+  intended for local/trusted-network use or for callers holding the token only.
 * Redaction is heuristic on key names; values inside allow-listed keys are not inspected.
 * CSP `style-src` allows `'unsafe-inline'` because the React UI uses inline style
   attributes. Swagger/ReDoc under `/docs` and `/redoc` are exempt from CSP and should be
@@ -155,12 +205,16 @@ credentials and refuses URLs that embed them. Prometheus scrapes of Kepler may c
 `pod_id` and `container_id` labels, which are stored in `raw_reference.extra.labels`; keep
 the Prometheus datasource access restricted accordingly.
 
-General rules: the TraceCarbon API has no authentication, so agents should post OTLP to a
-local Collector (see `deploy/otel/collector.yaml` and [DEVELOPMENT.md](DEVELOPMENT.md)) rather
-than exposing TraceCarbon directly; never mount Docker's socket or host root filesystem
-into TraceCarbon; rotate measurement credentials outside TraceCarbon. The Compose
-Collector forwards to TraceCarbon over the private Compose network, not through a public
-port.
+General rules: the default TraceCarbon API has no authentication, so agents should post
+OTLP to a local Collector (see `deploy/otel/collector.yaml` and
+[DEVELOPMENT.md](DEVELOPMENT.md)) rather than exposing TraceCarbon directly, or set
+`TRACECARBON_API_TOKEN` and give each writer only the shared bearer header needed. The
+Compose stack forwards `TRACECARBON_API_TOKEN` to the TraceCarbon service, the Collector
+exporter, the feeder and the health checks, so the same stack works in either mode; the
+Collector forwards over the private Compose network, not through a public port. Never
+mount Docker's socket or host root filesystem into TraceCarbon; rotate measurement
+credentials outside TraceCarbon and keep the API token out of span attributes, command
+lines and logs.
 
 ## Dependency and release hygiene
 

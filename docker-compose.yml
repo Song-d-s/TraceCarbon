@@ -13,12 +13,14 @@ services:
       TRACECARBON_DB: /data/tracecarbon.db
       TRACECARBON_STORE_ALL_ATTRIBUTES: "0"
       TRACECARBON_MAX_IMPORT_BYTES: "26214400"
+      # Optional bearer-token auth; empty/unset keeps the local unauthenticated mode.
+      TRACECARBON_API_TOKEN: ${TRACECARBON_API_TOKEN:-}
     ports:
       - "8420:8420"
     volumes:
       - tracecarbon-data:/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/api/v1/health', timeout=4)"]
+      test: ["CMD", "python", "-c", "import os, urllib.request; token=os.environ.get('TRACECARBON_API_TOKEN',''); req=urllib.request.Request('http://127.0.0.1:8420/api/v1/health', headers={'Authorization': 'Bearer '+token} if token else {}); urllib.request.urlopen(req, timeout=4)"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -27,6 +29,9 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector:0.167.0
     command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      # Forwarded to TraceCarbon as a bearer token when set; harmless when empty.
+      TRACECARBON_API_TOKEN: ${TRACECARBON_API_TOKEN:-}
     volumes:
       - ./deploy/otel/collector.yaml:/etc/otelcol/config.yaml:ro
     ports:
@@ -59,6 +64,7 @@ services:
     command: ["python", "/work/send_examples.py"]
     environment:
       TRACECARBON_URL: http://tracecarbon:8420
+      TRACECARBON_API_TOKEN: ${TRACECARBON_API_TOKEN:-}
       DEMO_SERVICE_URL: http://demo-service:8099
       DEMO_CONTAINER_ID: ctr-checkout-demo
       DEMO_HOST_NAME: demo-host

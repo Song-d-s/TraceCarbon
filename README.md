@@ -202,9 +202,10 @@ idempotent. The API equivalent is `POST /api/v1/fetch/kepler` (JSON body `url`, 
 `end`, `step`, optional `metric`, `zone`, `timeout_seconds` and identity fields). The
 fetcher sends one GET from the TraceCarbon process to the URL you give it, refuses
 redirects and URL credentials, times out after 10 s by default (max 60 s) and caps the
-response at the import size limit. Treat it as an operator action: the API has no
-authentication, so do not expose the fetch route to untrusted callers who could point it
-at internal hosts (see [docs/SECURITY.md](docs/SECURITY.md)).
+response at the import size limit. Treat it as an operator action: enable
+`TRACECARBON_API_TOKEN` when the API is reachable by others, and do not expose the fetch
+route to untrusted callers who could point it at internal hosts (see
+[docs/SECURITY.md](docs/SECURITY.md)).
 
 ### Correlation and allocation
 
@@ -283,6 +284,44 @@ gzip-compressed OTLP/HTTP, which TraceCarbon accepts (`Content-Encoding: gzip`);
 body size is capped by `TRACECARBON_MAX_OTLP_BYTES`. Results, caveats and remaining gaps
 are in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
+## API authentication (optional)
+
+By default the API is unauthenticated and binds to `127.0.0.1`, matching the local-first
+design. To protect a shared or proxied deployment, set one **bearer token** before
+starting `tracecarbon serve`:
+
+```powershell
+# generate a token (at least 16 printable ASCII characters, no whitespace; 32 bytes is better)
+$env:TRACECARBON_API_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+tracecarbon serve --db data/tracecarbon.db
+
+curl.exe -s -H "Authorization: Bearer $env:TRACECARBON_API_TOKEN" http://127.0.0.1:8420/api/v1/health
+```
+
+When the token is set:
+
+* Every request under `/api/` and `/v1/` — including `/api/v1/health`, the OTLP receiver
+  and the Kepler fetch route — requires `Authorization: Bearer <token>`. Missing, malformed
+  or wrong credentials receive `401` with `WWW-Authenticate: Bearer realm="TraceCarbon"`
+  before the route runs or any body is read. Comparison is constant-time.
+* `/docs`, `/redoc`, `/openapi.json` and the static UI files remain public (the OpenAPI
+  document advertises the `BearerAuth` scheme). They expose no telemetry, but the bundled
+  UI has no token prompt: its API calls will receive `401` unless a reverse proxy injects
+  the header. Keep the default unauthenticated mode for local UI use, or put the whole
+  site behind an authenticating proxy that adds the bearer token.
+* The token must be a single printable ASCII string without whitespace, at least 16
+  characters long. An unset or empty variable disables auth; a malformed or too-short value
+  fails startup (`tracecarbon serve` exits 2, `create_app` raises `ValueError`) rather than
+  running with a weak or unusable token.
+* The Compose stack, feeder, Collector and container health checks forward
+  `TRACECARBON_API_TOKEN` when it is set (the Collector sends it as a bearer header and the
+  header is harmless when auth is off). CLI commands that open the SQLite file directly do
+  not use HTTP and need no token.
+* Rotate by generating a new token, updating every client (feeder, Collector, proxy,
+  scripts) and restarting the server. There is one shared token: no users, roles, expiry
+  or audit trail. Use TLS and a reverse proxy for anything beyond a trusted network. See
+  [docs/SECURITY.md](docs/SECURITY.md).
+
 ## API
 
 Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
@@ -300,7 +339,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 251 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 276 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -339,8 +378,10 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 
 ## Known limitations (short list)
 
-- No authentication, TLS, multi-tenancy or rate limiting; default bind is `127.0.0.1`.
-  Use an authenticating reverse proxy if exposed.
+- No TLS, multi-tenancy, per-user accounts or rate limiting; default bind is `127.0.0.1`.
+  An optional single shared bearer token (`TRACECARBON_API_TOKEN`) protects `/api/*` and
+  `/v1/*`, but it has no roles, expiry or audit trail and the bundled UI has no token
+  prompt. Use TLS and an authenticating reverse proxy if exposed.
 - Correlation and allocation are CPU-time/energy-only models based on trace timing and
   resource identity; they do not measure per-span hardware energy. GPU, memory, embodied
   hardware and network energy are not modelled. `cpu-time-weighted/v1` divides a slice by
@@ -358,8 +399,9 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 - The Kepler fetcher is verified against its unit stubs and a real Prometheus 3.17.0 range
   query, not against a live Kepler exporter (which needs a Linux host with RAPL/powercap
   and eBPF). Its fetch routes (`POST /api/v1/fetch/kepler` and
-  `tracecarbon fetch kepler`) make outbound HTTP requests to operator-supplied URLs and are
-  unauthenticated like the rest of the API; restrict them at the network/proxy layer.
+  `tracecarbon fetch kepler`) make outbound HTTP requests to operator-supplied URLs. They
+  are covered by the optional bearer token when it is configured; without it they are
+  open like the rest of the API, so restrict them at the network/proxy layer.
 - CodeCarbon 3.3.3 writes CSV timestamps as local wall-clock time with no offset. Pass
   `--utc-offset` (or `utc_offset` in the API) when the producing host is not on UTC, or the
   imported window will be shifted and may not correlate with traces.
@@ -385,11 +427,12 @@ Priorities, not promises or dates. The current state and open risks are in
   versioned allocation policy registry ships `concurrent-equal-share/v1` (default) and
   `cpu-time-weighted/v1` with API listing and CLI/API selection; per-service multi-window
   allocation breakdown (`tracecarbon allocations`, `GET /api/v1/allocations/by-service`)
-  with policy provenance, unattributed energy and explicit unallocated observations; the
-  web UI has no policy selector or breakdown screen yet.
-* **Next (v0.2):** optional token/auth for the API; CSV export of observations and
-  allocations; operator retention tooling (prune by age) so deletion does not require
-  SQLite commands.
+  with policy provenance, unattributed energy and explicit unallocated observations;
+  optional single-token bearer authentication for `/api/*` and `/v1/*`
+  (`TRACECARBON_API_TOKEN`, constant-time check, forwarded by the Compose stack). The web
+  UI has no policy selector, breakdown screen or token prompt yet.
+* **Next (v0.2):** CSV export of observations and allocations; operator retention tooling
+  (prune by age) so deletion does not require SQLite commands.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
   separate from measurement evidence.

@@ -243,3 +243,32 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   remain available through append-only runs. The endpoint is read-only and computes no
   carbon or SCI; the React UI does not consume it yet. Migration v2 is additive and safe
   for existing databases (`schema_version` 1 → 2).
+
+## ADR-017: Optional shared bearer token, disabled by default
+
+* **Status:** Accepted (v0.2).
+* **Context:** The local-first default (bind `127.0.0.1`, no authentication) is right for a
+  single trusted operator, but deployments that share the API or run it behind a proxy
+  need a built-in gate, especially for the OTLP receiver, imports, allocation runs and the
+  operator-only Kepler fetch route. Introducing user accounts, OAuth/OIDC, sessions or a
+  reverse proxy inside the package would add substantial surface for an alpha tool and
+  duplicate what real deployments already run.
+* **Decision:** Add an opt-in shared bearer token configured by `TRACECARBON_API_TOKEN` or
+  `create_app(api_token=...)`. Unset/empty keeps the current unauthenticated behaviour. A
+  configured token must be one printable-ASCII string without whitespace and at least 16
+  characters; malformed values fail startup instead of running half-configured. The
+  outermost HTTP middleware requires `Authorization: Bearer <token>` for every path under
+  `/api`/`/api/*` and `/v1`/`/v1/*` (including `/api/v1/health`, imports, allocation runs,
+  fetch and OTLP), before routing or reading the body, comparing with
+  `hmac.compare_digest`. Failures return the same `401` detail with
+  `WWW-Authenticate: Bearer realm="TraceCarbon"` and normal security headers.
+  `/docs`, `/redoc`, `/openapi.json` and static UI files stay public (no telemetry); the
+  OpenAPI document advertises `BearerAuth` when enabled. The Compose Collector, feeder and
+  health checks forward the variable. Tokens are read only at startup and never logged.
+* **Consequences:** A shared deployment can be gated without changing the local default or
+  storing accounts. The model has no per-user identity, roles/scopes, expiry, revocation,
+  rate limiting or audit trail, and one token grants full read/write/fetch access. The
+  bundled React UI has no token prompt, so enabling auth with the UI requires a proxy that
+  injects the header or a separate static deployment; TLS and any per-user access remain
+  the reverse proxy's job. Config changes require a restart, which is also the rotation
+  mechanism.

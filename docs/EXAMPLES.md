@@ -19,6 +19,16 @@ allocation run and two SCI reports (one complete, one deliberately incomplete).
 Useful flags: `--now 2026-03-01T12:00:00Z --windows 3 --window-minutes 2 --seed 42` for
 a deterministic dataset.
 
+Optional authentication: to require a bearer token on `/api/*` and `/v1/*`, set it before
+`serve` and send it with API calls (the UI has no token prompt, so use a proxy or keep the
+default local mode for the UI):
+
+```powershell
+$env:TRACECARBON_API_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+.\.venv\Scripts\tracecarbon.exe serve --db data/demo.db
+curl.exe -s -H "Authorization: Bearer $env:TRACECARBON_API_TOKEN" http://127.0.0.1:8420/api/v1/health
+```
+
 ## 2. Import measurement snapshots
 
 All commands below assume a database path of `data/examples.db`.

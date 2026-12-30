@@ -15,6 +15,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
@@ -59,6 +60,7 @@ from ..service import (
     trace_detail,
 )
 from ..storage import Database
+from .auth import AuthConfigurationError, bearer_credential, resolve_api_token, token_matches
 
 
 def _int_env(name: str, default: int) -> int:
@@ -105,6 +107,12 @@ Five categories of data are kept distinct throughout:
 * **correlation** - derived on demand, never stored as evidence
 
 Synthetic demo data is always labelled ``evidence_class = "synthetic"``.
+
+When the server is started with ``TRACECARBON_API_TOKEN`` set, every request under
+``/api/`` and ``/v1/`` must send ``Authorization: Bearer <token>``. ``/docs``,
+``/redoc``, ``/openapi.json`` and the bundled static UI files stay public (the UI's API
+calls still need the token, so use a reverse proxy or keep the default unauthenticated
+local mode).
 """.strip()
 
 
@@ -206,6 +214,30 @@ WindowDep = Annotated[tuple[datetime | None, datetime | None], Depends(parse_win
 # ---------------------------------------------------------------------------
 
 
+def _is_protected_path(path: str) -> bool:
+    """API and OTLP paths require the bearer token when authentication is enabled."""
+
+    return path == "/api" or path.startswith("/api/") or path == "/v1" or path.startswith("/v1/")
+
+
+def _security_headers_for(response: Response, path: str) -> None:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    if path == "/api" or path.startswith("/api/") or path == "/v1" or path.startswith("/v1/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    # Swagger/ReDoc load their assets from a CDN, so they are exempt. The bundled UI and
+    # API responses are strictly same-origin. Inline styles are required by React's
+    # style attributes; scripts are never inline.
+    if not path.startswith(("/docs", "/redoc", "/openapi.json")):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        )
+
+
 def create_app(
     db_path: str | None = None,
     *,
@@ -213,7 +245,14 @@ def create_app(
     store_all_attributes: bool | None = None,
     extra_sensitive_patterns: list[str] | None = None,
     extra_span_attributes: list[str] | None = None,
+    api_token: str | None = None,
 ) -> FastAPI:
+    # Validate before creating any database or serving anything: a malformed token is a
+    # startup error rather than a silently unusable or weak deployment.
+    try:
+        resolved_token = resolve_api_token(api_token)
+    except AuthConfigurationError as exc:
+        raise ValueError(str(exc)) from exc
     app = FastAPI(
         title="TraceCarbon API",
         version=__version__,
@@ -221,6 +260,9 @@ def create_app(
         license_info={"name": "Apache-2.0"},
     )
     app.state.db_path = db_path or os.environ.get("TRACECARBON_DB", "data/tracecarbon.db")
+    # None means authentication is disabled (the local-first default). Never log or expose
+    # the token itself.
+    app.state.api_token = resolved_token
     if store_all_attributes is None:
         store_all_attributes = os.environ.get("TRACECARBON_STORE_ALL_ATTRIBUTES", "").lower() in (
             "1",
@@ -248,23 +290,49 @@ def create_app(
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:
-        response: Response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        if request.url.path.startswith("/api/") or request.url.path.startswith("/v1/"):
-            response.headers.setdefault("Cache-Control", "no-store")
-        # Swagger/ReDoc load their assets from a CDN, so they are exempt. The bundled UI and
-        # API responses are strictly same-origin. Inline styles are required by React's
-        # style attributes; scripts are never inline.
-        if not request.url.path.startswith(("/docs", "/redoc", "/openapi.json")):
-            response.headers.setdefault(
-                "Content-Security-Policy",
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
-                "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        response: Response
+        if (
+            resolved_token is not None
+            and _is_protected_path(request.url.path)
+            and not token_matches(bearer_credential(request.headers.get("authorization")), resolved_token)
+        ):
+            # Reject before routing or reading any request body. The same response is used
+            # for a missing, malformed or wrong credential so nothing about the token leaks.
+            response = JSONResponse(
+                status_code=401,
+                content={"detail": "authentication required"},
+                headers={"WWW-Authenticate": 'Bearer realm="TraceCarbon"'},
             )
+        else:
+            response = await call_next(request)
+        _security_headers_for(response, request.url.path)
         return response
+
+    if resolved_token is not None:
+
+        def custom_openapi() -> dict[str, Any]:
+            if app.openapi_schema is not None:
+                return app.openapi_schema
+            schema = get_openapi(
+                title=app.title,
+                version=app.version,
+                description=app.description,
+                routes=app.routes,
+                license_info=app.license_info,
+            )
+            schema.setdefault("components", {})["securitySchemes"] = {
+                "BearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Shared API token from TRACECARBON_API_TOKEN.",
+                }
+            }
+            # Top-level security applies to every operation in the generated document.
+            schema["security"] = [{"BearerAuth": []}]
+            app.openapi_schema = schema
+            return schema
+
+        app.openapi = custom_openapi  # type: ignore[method-assign]
 
     # ------------------------------------------------------------------ health / meta
     @app.get("/api/v1/health", tags=["meta"], summary="Liveness and storage status")

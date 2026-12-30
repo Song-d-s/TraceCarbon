@@ -38,6 +38,9 @@ from urllib import error, request
 
 TRACECARBON_URL = os.environ.get("TRACECARBON_URL", "http://127.0.0.1:8420").rstrip("/")
 DEMO_SERVICE_URL = os.environ.get("DEMO_SERVICE_URL", "http://127.0.0.1:8099").rstrip("/")
+# Optional bearer token for a TraceCarbon API started with TRACECARBON_API_TOKEN set.
+TRACECARBON_API_TOKEN = os.environ.get("TRACECARBON_API_TOKEN", "")
+AUTH_HEADERS = {"Authorization": f"Bearer {TRACECARBON_API_TOKEN}"} if TRACECARBON_API_TOKEN else {}
 DEMO_CONTAINER_ID = os.environ.get("DEMO_CONTAINER_ID", "ctr-storefront-01")
 DEMO_HOST_NAME = os.environ.get("DEMO_HOST_NAME", "demo-host")
 EXAMPLE_SERVICE = "checkout-demo"
@@ -66,7 +69,7 @@ def _http_json(
     headers: dict[str, str] | None = None,
     timeout: float = 20.0,
 ) -> tuple[int, Any]:
-    req = request.Request(url, data=data, headers=headers or {}, method=method)
+    req = request.Request(url, data=data, headers={**AUTH_HEADERS, **(headers or {})}, method=method)
     try:
         with request.urlopen(req, timeout=timeout) as response:
             body = response.read().decode("utf-8")

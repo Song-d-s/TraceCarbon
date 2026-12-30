@@ -72,8 +72,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if web_dir is None:
         candidate = Path.cwd() / "apps" / "web" / "dist"
         web_dir = str(candidate) if (candidate / "index.html").is_file() else None
-    app = create_app(db_path=args.db, web_dir=web_dir)
+    try:
+        app = create_app(db_path=args.db, web_dir=web_dir)
+    except ValueError as exc:
+        # e.g. a malformed or too-short TRACECARBON_API_TOKEN; never start half-configured.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"TraceCarbon {__version__} -> http://{args.host}:{args.port}  (db: {args.db})")
+    if app.state.api_token is not None:
+        print("API bearer-token authentication is enabled (TRACECARBON_API_TOKEN is set).")
     if web_dir:
         print(f"UI served from {web_dir}")
     else:
