@@ -80,6 +80,7 @@ Workflow runs observed through the GitHub API:
 | CI `52699985657` (commit `a899a4a`, includes `7143614`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the `utc_offset` option, PowerJoular sentinel handling and the real-world validation docs |
 | CI `52703365680` (commit `7c5bbb8`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the versioned allocation policy registry and `cpu-time-weighted/v1` |
 | CI `52703939111` (commit `fe98c91`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52703365680` |
+| CI `52709288911` (commit `73fc669`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the per-service multi-window allocation breakdown, migration v2 and `allocation_unattributed` |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -590,12 +591,12 @@ Prometheus are recorded in §3 and are not part of the automated suite.
 | Provenance, units, source, time window, limitations exposed | Met | On observations, allocations and SCI reports (UI, API, CLI) |
 | SCI calculations validate inputs and do not fabricate missing values | Met | Incomplete requests return `result: null` and `missing_inputs` |
 | API and UI work end to end | Met | Browser e2e against the served build |
-| Unit, integration, UI tests pass | Met | 251 Python (95.72 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest verified full-suite run `52703365680` plus docs run `52703939111`; browser e2e run `52498285690`) |
+| Unit, integration, UI tests pass | Met | 251 Python (95.72 % coverage), 14 Vitest, e2e passed on the seeded demo and on a fresh feeder-populated database (Edge, Playwright Chromium and Playwright Firefox locally); CI green on 4 Python jobs, the Compose smoke test and browser e2e (Chromium + Firefox) against the Compose stack on GitHub (latest run `52709288911`, commit `73fc669`; browser e2e first on `52498285690`) |
 | Security and privacy docs present | Met | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md); includes retention/deletion, redaction configuration and least-privilege notes for measurement agents |
 | Configurable redaction of sensitive span/resource attributes | Met | `TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`, `TRACECARBON_STORE_ALL_ATTRIBUTES` tested; changes apply at restart, not retroactively |
 | Dependency and container image scanning configured in CI | Met | `pip-audit` and `npm audit` run in CI; Trivy image scan of `tracecarbon:ci` runs in CI (green) and locally (0 fixable CRITICAL/HIGH); Dependency review ran green on PRs #9 and #10. Dependabot alerts and security updates are enabled on the repository |
 | README and contribution docs usable by a first-time contributor | Met | README rewritten against the real commands, including `--utc-offset`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52703939111`, commit `fe98c91`, recording full-suite run `52703365680` for `7c5bbb8`; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
+| CI passes on a clean checkout | Met | CI runs on `main` green including the Compose smoke test (latest `52709288911`, commit `73fc669`; Compose smoke still asserts `observations >= 30`); PR runs #9–#12 green; release workflow `52469348969` built and published the `v0.1.0` pre-release |
 
 ## 7. Known limitations and open risks
 

@@ -145,6 +145,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `52709288911` (commit `73fc669`): all six jobs green (Python
+  3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e); Dependency review skipped on push. First run including the
+  per-service multi-window allocation breakdown, migration v2 and `allocation_unattributed`.
 * Multi-window allocation breakdown pass, 2026-12-30: local **251 Python tests passed**,
   95.72 % coverage, ruff check/format (`41 files already formatted`) and mypy clean. New
   tests cover per-service/per-window sums and conservation, mixed policies after a partial
