@@ -251,8 +251,8 @@ All notable changes to TraceCarbon are documented here. The format follows
   on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
   Chromium/Firefox e2e), Dependency review skipped on push. First run including the
   `scaphandre-json` adapter and its synthetic JSON fixture. Earlier documentation-only
-  follow-ups: run `52916961315` (commit `ee82250`) and run `52916541522` (commit `8064fca`),
-  both all six jobs green.
+  follow-ups: run `52920633003` (commit `77caa99`), run `52916961315` (commit `ee82250`)
+  and run `52916541522` (commit `8064fca`), all six jobs green.
 * Scaphandre JSON exporter pass, 2026-12-31: local **320 Python tests passed**, 1 warning,
   **95.95 %** coverage; ruff check/format and mypy clean. The synthetic fixture
   `examples/scaphandre/scaphandre_export.json` imports 9 observations through

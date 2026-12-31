@@ -89,6 +89,7 @@ Workflow runs observed through the GitHub API:
 | CI `52916541522` (commit `8064fca`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52916032532` |
 | CI `52916961315` (commit `ee82250`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52916541522` |
 | CI `52919343367` (commit `efc1622`) | push to `main` | **Success** - all six jobs green (Python 3.11/3.12 x Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the `scaphandre-json` adapter, its synthetic JSON fixture and tests |
+| CI `52920633003` (commit `77caa99`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52919343367` |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
