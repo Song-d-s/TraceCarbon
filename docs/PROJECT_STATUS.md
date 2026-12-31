@@ -31,7 +31,7 @@ below are copied from real runs, not projections.
 | 1 — Research and product validation | Done (with caveat) | Primary-source research on GSF SCI v1.1.0, ISO/IEC 21031:2024, GSF `sci-otel` Pre-Draft, OTel semantic conventions, and CodeCarbon / Kepler / Scaphandre / PowerJoular / Green Metrics Tool / Spanergy / Perf Sentinel; cloud provider carbon interfaces; licence, upstream activity, demand and proceed decision | [RESEARCH.md](RESEARCH.md) (incl. §6 addendum), [COMPETITOR_ANALYSIS.md](COMPETITOR_ANALYSIS.md), [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md), [PRODUCT_DIFFERENTIATION.md](PRODUCT_DIFFERENTIATION.md). **Caveat:** demand validation is indirect only — no user interviews or usage data; see RESEARCH.md §6.4 |
 | 2 — Architecture and schemas | Done | Boundaries, five separate data categories, evidence-class rules, correlation tiers, allocation policies, incomplete-SCI refusal, 17 ADRs | [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_MODEL.md](DATA_MODEL.md), [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md) |
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, versioned allocation policy registry (`concurrent-equal-share/v1` default + `cpu-time-weighted/v1`) with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
-| 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v2 (current-state `allocation_unattributed` backfilled from run history), five working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was also imported, and the Kepler fetcher was run against a real Prometheus 3.17.0 (see *Real-world validation* in §3), which exposed and fixed a CodeCarbon timestamp-offset trap and a PowerJoular sentinel-row bug. The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
+| 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v2 (current-state `allocation_unattributed` backfilled from run history), six working adapters + synthetic generator + two honestly listed planned adapters, Kepler HTTP snapshot fetcher (CLI `fetch kepler`, `POST /api/v1/fetch/kepler`) reusing the Kepler parser, import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was also imported, and the Kepler fetcher was run against a real Prometheus 3.17.0 (see *Real-world validation* in §3), which exposed and fixed a CodeCarbon timestamp-offset trap and a PowerJoular sentinel-row bug. The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed on Edge, Playwright Chromium and Playwright Firefox (the last two both locally and in CI against the Compose stack); 22 screenshots in `docs/screenshots/`, 44 per Chromium+Firefox run |
 | 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows. The Kepler fetcher is the only outbound HTTP client in the package: no redirects, no URL credentials, bounded timeout and response size (see §7) |
 | 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, browser e2e on Chromium and Firefox against the Compose stack, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52498285690`; earlier `52482514976`, `52474826502`, `52467634059`, `52469021495`, `52470483565`, `52471234247`, `52471755723`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner and the browser e2e check against it (§3). The first CI run exposed two failures that were fixed (see §3) |
@@ -42,7 +42,7 @@ below are copied from real runs, not projections.
 
 | Command | Result |
 |---|---|
-| `python -m pytest -q --cov=tracecarbon --cov-report=term --cov-precision=2` | **313 passed**, 1 warning, **96.16 %** coverage — after the export/retention/UI pass (optional API authentication pass: 276 passed / 96.02 %; multi-window allocation breakdown pass: 251 passed / 95.72 %; allocation-policy pass: 241 passed / 95.61 %; real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
+| `python -m pytest -q --cov=tracecarbon --cov-report=term --cov-precision=2` | **320 passed**, 1 warning, **95.95 %** coverage (after the Scaphandre JSON exporter pass; before it: 313 passed / 96.16 % after the export/retention/UI pass; optional API authentication pass: 276 passed / 96.02 %; multi-window allocation breakdown pass: 251 passed / 95.72 %; allocation-policy pass: 241 passed / 95.61 %; real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
 | `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the same paths |
 | `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`47 files already formatted`). Enforced in CI |
 | `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 26 source files` |
@@ -279,6 +279,38 @@ The committed v0.1.0 Compose run figures above (`18 observations`, `6 of 18`, al
 `alr_1024875488284d93` / `alr_f362931ddfce4d09`) are kept as the historical record of that
 pass; with the Scaphandre example the feeder now stores 30 observations and the smoke
 assertion is `observations >= 30`.
+
+### Scaphandre JSON exporter pass (2026-12-31)
+
+The `scaphandre-json` adapter was added against Scaphandre v1.0.3's JSON exporter schema
+(`src/exporters/json.rs`, checked 2026-12-31): the exporter writes one JSON array of report
+objects with `host` (`consumption` in microwatts, epoch-second `timestamp`, `components`),
+`consumers` (`exe`, `cmdline`, `pid`, optional `container`, `consumption` in microwatts,
+`timestamp`, optional `resources_usage`) and `sockets`. Results of this pass:
+
+* `tracecarbon.adapters.scaphandre.parse_scaphandre_json` parses the complete array,
+  holds each report's left gauge sample over `[sample_i, sample_i+1)` and drops the final
+  sample. Host power is `measured` / `measured_platform_telemetry` (quality medium);
+  consumer power is `estimated` / `modeled_estimate` (quality low, `direct_measurement=false`).
+* Container metadata maps to `container_id` / `container_name`; `pid` maps to
+  `process_pid`; explicit identity options override derived values. Kubernetes labels are
+  not present in this exporter and require explicit options.
+* `cmdline` is always stored as `[redacted]`; a fixture value of
+  `--api-key=synthetic-secret-value` was verified absent from all serialized observations.
+* Series with fewer than two reports are skipped with a warning, duplicate/non-increasing
+  timestamps are skipped, and long gaps are flagged; null/non-finite samples are skipped.
+  An incomplete array (file still being appended) is rejected as invalid JSON, and a host
+  series without `--host` or another identity option is refused.
+* `examples/scaphandre/scaphandre_export.json` is a **synthetic** four-report fixture that
+  imports 9 observations through `tracecarbon import scaphandre-json ... --host demo-host`:
+  3 host power windows (40, 42, 38 W) and two consumer series of 3 windows each
+  (storefront container 6.0, 7.5, 5.0 W; `/srv/checkout` process 3.0, 4.0, 3.5 W). The
+  existing import API forwards `metric` to the adapter for a process-only or host-only
+  import; re-importing the same snapshot is idempotent.
+* **Not executed:** this adapter has not been run against output from a live Scaphandre
+  daemon (no RAPL/powercap on this WSL2 host); it is verified against the v1.0.3 exporter
+  source schema and the synthetic fixture only. Scaphandre live Prometheus querying is not
+  implemented.
 
 ### Kepler HTTP snapshot fetcher pass (2026-12-29)
 
@@ -630,7 +662,7 @@ log):
 | SCI | `tests/` | Formula, unit normalisation, incomplete inputs with no result, evidence warnings, report hash, Markdown export, API validation |
 | Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database, series coverage gaps (merging half-open windows, truncation), correlated-trace projection |
 | Compose / CI smoke | `.github/workflows/ci.yml` | Build, Trivy scan, compose config, full Compose stack on the runner (feeder exit 0, health counts, 4 live traces, complete synthetic SCI report), teardown |
-| Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV (incl. `-1.0000` sentinel skipping, all-sentinel refusal, other negatives rejected), Kepler Prometheus deltas and zone selection (plus one-pass escape round-trip), Scaphandre timestamped Prometheus snapshots (host counter/gauge `measured`, process gauge `estimated`, metric filter/`all`, untimestamped and malformed input rejected, label identity mapping, `cmdline`/credential-like label redaction), generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id, `utc_offset` validation and its effect on naive CodeCarbon/PowerJoular/generic-JSON timestamps (explicit offsets and Unix epochs unchanged) |
+| Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV (incl. `-1.0000` sentinel skipping, all-sentinel refusal, other negatives rejected), Kepler Prometheus deltas and zone selection (plus one-pass escape round-trip), Scaphandre timestamped Prometheus snapshots (host counter/gauge `measured`, process gauge `estimated`, metric filter/`all`, untimestamped and malformed input rejected, label identity mapping, `cmdline`/credential-like label redaction), Scaphandre JSON exporter report arrays (host `measured` power, consumers `estimated` process power, container/pid identity mapping and option overrides, metric filter, duplicate/non-increasing/gap handling, malformed shape and incomplete-array rejection, `cmdline` always redacted), generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id, `utc_offset` validation and its effect on naive CodeCarbon/PowerJoular/generic-JSON timestamps (explicit offsets and Unix epochs unchanged) |
 | Kepler fetcher | `tests/test_fetch.py` | Step/duration and URL validation without network; stub `/api/v1/query_range` request shape and matrix rendering; NaN/Inf skipping; labels with quotes/backslashes/newlines round-trip through the Kepler parser; HTTP error, Prometheus error, invalid JSON, non-matrix, size cap, timeout, dropped connection, refused redirect; deterministic provenance in `raw_reference.extra` and idempotent re-fetch; `--out` / `--no-import` and re-import of the saved snapshot; CLI exit codes and API `200`/`422`/`502` paths |
 | CSV export | `tests/test_export.py` | Fixed column order for the three separate kinds, CSV quoting of commas/quotes/newlines/non-ASCII/JSON, header-only empty exports, deterministic ordering, allocation join with policy/weight source, current-state policy isolation, unknown policy/enum 422, window/source/service/type filters, inverted window, API headers/401/OpenAPI, CLI stdout/file/`-`/errors |
 | Retention | `tests/test_retention.py` | `parse_duration` units and rejections incl. overflow, `cutoff_from_now` naive/aware, strict-age boundary, dry-run counts equal actual, orphan cleanup, per-table deletion incl. runs/reports/attributed/unattributed, transactional idempotence, empty DB, `--vacuum`, CLI dry-run/real and exit-2 paths |
@@ -674,7 +706,7 @@ Prometheus are recorded in §3 and are not part of the automated suite.
 | Current SCI and OTel specifications verified | Met | SCI v1.1.0 / ISO/IEC 21031:2024 reference / `sci-otel` Pre-Draft status recorded in [STANDARDS_AND_COMPATIBILITY.md](STANDARDS_AND_COMPATIBILITY.md) |
 | Local demo startable from a clean checkout with documented commands | Met | CI checks out a clean clone on Ubuntu and Windows and runs the suite; the Compose smoke test starts the documented stack from that checkout; wheel also installed in a fresh venv and served locally |
 | Sample service emits real OpenTelemetry traces | Met | `apps/demo-service` with OTel SDK 1.46.2; real OTLP/HTTP traces observed (5 spans per checkout) |
-| Verified measurement source or documented import adapter supplies observations | Met (partly real) | Five working adapters. Real CodeCarbon 3.3.3 `emissions.csv` and PowerJoular 2.0.0 Windows CSV (system and process) were imported, exposing and fixing a CodeCarbon timezone trap (`--utc-offset`) and PowerJoular `-1.0000` sentinel rows; the Kepler fetcher ran against a real Prometheus 3.17.0. Scaphandre and a live Kepler exporter could not run on this host (no RAPL/powercap/BTF); their formats are still verified against format-faithful snapshots only |
+| Verified measurement source or documented import adapter supplies observations | Met (partly real) | Six working adapters. Real CodeCarbon 3.3.3 `emissions.csv` and PowerJoular 2.0.0 Windows CSV (system and process) were imported, exposing and fixing a CodeCarbon timezone trap (`--utc-offset`) and PowerJoular `-1.0000` sentinel rows; the Kepler fetcher ran against a real Prometheus 3.17.0. Scaphandre and a live Kepler exporter could not run on this host (no RAPL/powercap/BTF); their formats are still verified against format-faithful snapshots only |
 | Trace-to-measurement correlation works on the demo | Met | Seeded demo and live feeder run both correlated spans to container/host-scoped observations |
 | At least one allocation policy implemented, explained, tested | Met | Two versioned policies: `concurrent-equal-share/v1` (default) and `cpu-time-weighted/v1`, with conservation, parameters, assumptions and limitations in [MEASUREMENT_AND_ATTRIBUTION.md](MEASUREMENT_AND_ATTRIBUTION.md); registry listed via API and CLI |
 | Raw measurements, estimates, allocations, SCI results visibly distinguished | Met | Evidence classes, badges, labels, UI pages, CSV/Markdown exports |
@@ -723,8 +755,10 @@ Prometheus are recorded in §3 and are not part of the automated suite.
    and zone over one range. Scaphandre's own
    `/metrics` exporter writes no sample timestamps (verified in the v1.0.3 source), so the
    adapter only accepts Prometheus-stored/exported samples with explicit timestamps and
-   refuses untimestamped scrapes with an explanation; Scaphandre live fetching and its JSON
-   exporter are not implemented. Per-process Scaphandre power is Scaphandre's CPU-usage-share
+   refuses untimestamped scrapes with an explanation. Scaphandre's JSON exporter output is
+   imported by `tracecarbon import scaphandre-json` (complete JSON report array; host
+   measured power, top consumers estimated power, `cmdline` always redacted); Scaphandre
+   live fetching is not implemented. Per-process Scaphandre power is Scaphandre's CPU-usage-share
    estimate and is stored as `estimated` (`modeled_estimate`, quality `low`), not as a
    direct measurement. Green Metrics Tool and Spanergy adapters are listed as `planned`
    with no parser.
@@ -820,11 +854,12 @@ Prometheus are recorded in §3 and are not part of the automated suite.
   `sessionStorage`, bearer injection, 401 prompt, refetch on change, ADR-019), trace
   allocation-policy selector, Services by-service/multi-window breakdown view with
   mixed-policy warning, Integrations explicit Kepler fetch form, dynamic Overview policy
-  copy.
+  copy; `scaphandre-json` adapter for the Scaphandre JSON exporter report array (host
+  measured power, top consumers estimated power, cmdline redaction, synthetic fixture).
 * **Now (v0.2):** harden and document the v0.2 line from real usage; optional Scaphandre
-  live Prometheus query and JSON exporter import; optional WebKit/Safari browser coverage;
-  validate Scaphandre/Kepler adapters against live output on a Linux host with RAPL/powercap
-  and BTF.
+  live Prometheus query; optional WebKit/Safari browser coverage; validate
+  Scaphandre/Kepler adapters against live output on a Linux host with RAPL/powercap and
+  BTF.
 * **Next:** decide whether historical per-run allocation exports or a scheduled retention
   wrapper are needed; otherwise keep improving verification against real measurement tools.
 * **Later:** adopt GSF SCI-for-OTel conventions if and when they reach a stable status;
@@ -833,21 +868,21 @@ Prometheus are recorded in §3 and are not part of the automated suite.
 
 ## 9. Next concrete task
 
-The v0.2 CSV export, retention and web UI items are complete: deterministic CSV exports
-(`tracecarbon.export`, `tracecarbon export {observations,allocations,unattributed}`,
-`GET /api/v1/export/*`, ADR-018); operator retention (`tracecarbon.retention`,
-`Database.prune`, `tracecarbon prune --older-than DURATION [--now] [--dry-run] [--vacuum]`,
-ADR-018); and the web UI gaps (sidebar API token control with memory + `sessionStorage`,
-bearer header injection, 401 prompt and refetch-on-change, ADR-019; trace allocation-policy
-selector; Services read-only by-service/multi-window breakdown with policy separation,
-unattributed and unallocated tables; Integrations explicit Kepler fetch form; dynamic
-Overview policy copy). All are covered by tests (313 Python, 22 Vitest), the CHANGELOG
-entry above and the CI run recorded in §3.
+The v0.2 CSV export, retention, web UI and Scaphandre JSON exporter items are complete:
+deterministic CSV exports (`tracecarbon.export`, `tracecarbon export
+{observations,allocations,unattributed}`, `GET /api/v1/export/*`, ADR-018); operator
+retention (`tracecarbon.retention`, `Database.prune`, `tracecarbon prune --older-than
+DURATION [--now] [--dry-run] [--vacuum]`, ADR-018); the web UI gaps (sidebar API token
+control with memory + `sessionStorage`, bearer header injection, 401 prompt and
+refetch-on-change, ADR-019; trace allocation-policy selector; Services read-only
+by-service/multi-window breakdown with policy separation, unattributed and unallocated
+tables; Integrations explicit Kepler fetch form; dynamic Overview policy copy); and the
+`scaphandre-json` adapter for Scaphandre v1.0.3's JSON exporter report array. All are
+covered by tests (320 Python, 22 Vitest), the CHANGELOG entry above and the CI run recorded in §3.
 
 Remaining work is verification and optional follow-ups, not promised features: run the
-Scaphandre adapter and Kepler exporter against a real Linux host with RAPL/powercap and
-BTF (blocked on this WSL2 machine); optional Scaphandre live querying/JSON exporter;
-optional WebKit/Safari browser coverage; decide whether historical per-run allocation
-exports or a scheduled retention wrapper are worth adding. Documentation-only updates are
-not a task; each change ships with tests, an updated CHANGELOG entry and a green CI run
-recorded here.
+Scaphandre adapters and Kepler exporter against a real Linux host with RAPL/powercap and
+BTF (blocked on this WSL2 machine); optional Scaphandre live querying; optional
+WebKit/Safari browser coverage; decide whether historical per-run allocation exports or a
+scheduled retention wrapper are worth adding. Documentation-only updates are not a task;
+each change ships with tests, an updated CHANGELOG entry and a green CI run recorded here.

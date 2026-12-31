@@ -144,6 +144,7 @@ def test_adapters_lists_available_and_planned(client):
         "powerjoular-csv",
         "kepler-prometheus",
         "scaphandre-prometheus",
+        "scaphandre-json",
         "generic-json",
     }
     assert {"green-metrics-tool-export", "spanergy"} <= set(body["planned"])
@@ -726,6 +727,57 @@ def test_import_scaphandre_snapshot_keeps_evidence_split(client):
     refused = _import(client, "scaphandre-prometheus", untimestamped, "raw.txt", host="node-s")
     assert refused.status_code == 422
     assert "timestamp" in refused.json()["detail"].lower()
+
+
+def test_import_scaphandre_json_export_keeps_evidence_split(client):
+    report = {
+        "host": {"consumption": 40_000_000.0, "timestamp": 1772366400.0, "components": {"disks": []}},
+        "consumers": [
+            {
+                "exe": "/srv/app",
+                "cmdline": "/srv/app --token=synthetic-json-value",
+                "pid": 42,
+                "resources_usage": None,
+                "consumption": 6_000_000.0,
+                "timestamp": 1772366400.0,
+                "container": {"id": "ctr-1", "name": "/app", "runtime": "runc", "scheduler": "docker"},
+            }
+        ],
+        "sockets": [],
+    }
+    second = json.loads(json.dumps(report))
+    second["host"]["consumption"] = 42_000_000.0
+    second["host"]["timestamp"] = 1772366410.0
+    second["consumers"][0]["consumption"] = 7_000_000.0
+    second["consumers"][0]["timestamp"] = 1772366410.0
+    payload = json.dumps([report, second])
+    # The existing metric form field forwards to the JSON adapter: first process-only power.
+    process_only = _import(
+        client,
+        "scaphandre-json",
+        payload,
+        "scaphandre_export.json",
+        host="node-j",
+        metric="scaph_process_power_consumption_microwatts",
+    )
+    assert process_only.status_code == 200
+    assert process_only.json()["inserted"] == 1
+    assert process_only.json()["evidence_classes"] == ["estimated"]
+    # Then the full export: the already stored process window is skipped, the host window is added.
+    full = _import(client, "scaphandre-json", payload, "scaphandre_export.json", host="node-j")
+    assert full.status_code == 200
+    assert full.json()["inserted"] == 1
+    assert full.json()["duplicates_skipped"] == 1
+    assert full.json()["evidence_classes"] == ["estimated", "measured"]
+    stored = client.get("/api/v1/measurements?source=scaphandre").json()
+    assert stored["total"] == 2
+    power = stored["measurements"]
+    assert {m["target"]["host_name"] for m in power} == {"node-j"}
+    assert {m["evidence_class"] for m in power} == {"estimated", "measured"}
+    assert "synthetic-json-value" not in json.dumps(stored)
+    bad = _import(client, "scaphandre-json", "[{", "scaphandre_export.json", host="node-j")
+    assert bad.status_code == 422
+    assert "not valid JSON" in bad.json()["detail"]
 
 
 def test_import_errors(client):

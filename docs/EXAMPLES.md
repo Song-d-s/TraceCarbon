@@ -144,6 +144,37 @@ exporter does not write them). Such input is rejected with an explanatory error:
 must come from Prometheus-stored/federated/exported samples with explicit millisecond
 timestamps and at least two samples per series.
 
+### Scaphandre JSON exporter (host measured, process estimated)
+
+`examples/scaphandre/scaphandre_export.json` is a **synthetic** JSON export shaped like
+Scaphandre v1.0.3's JSON exporter (`src/exporters/json.rs`): one array of four reports at
+10 s spacing (12:00:00-12:00:30Z, epoch seconds `1772366400.0`-`1772366430.0`). Each report
+has `host.consumption` in microwatts, top `consumers` with `pid`, `exe`, `cmdline`,
+optional container metadata and `consumption` in microwatts, and an ignored `sockets` array.
+
+```powershell
+.\.venv\Scripts\tracecarbon.exe import scaphandre-json `
+  examples/scaphandre/scaphandre_export.json --db data/examples.db --host demo-host
+```
+
+Expected: `inserted: 9`:
+
+* three host power windows from `host.consumption`: 40 W, 42 W and 38 W, evidence
+  `measured` (`measured_platform_telemetry`), quality medium;
+* three process windows for the `storefront` container (`pid 4242`, `ctr-1`):
+  6.0 W, 7.5 W and 5.0 W, evidence `estimated` (`modeled_estimate`, quality `low`);
+* three process windows for `/srv/checkout` (`pid 5150`, no container): 3.0 W, 4.0 W and
+  3.5 W, also `estimated`.
+
+The JSON export has no sample counters: each report is a gauge and the left sample is held
+constant over `[sample_i, sample_i+1)`, so the last report's samples are dropped. Scaphandre
+reports only the top consumers per report (default 10); a consumer missing from a report
+has no window for that interval and nothing is interpolated. `cmdline` contains
+`--api-key=synthetic-secret-value` in the fixture and is always stored as `[redacted]`.
+Import requires one complete JSON array (a file still being appended to is not valid JSON
+until the closing bracket). `--metric scaph_host_power_microwatts` or
+`--metric scaph_process_power_consumption_microwatts` restricts the import.
+
 ### Generic JSON
 
 `examples/generic/observations.json` shows three observations: an estimated energy

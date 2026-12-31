@@ -8,6 +8,23 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **`scaphandre-json` adapter (v0.2).** Imports the JSON array written by Scaphandre
+  v1.0.3's JSON exporter (`src/exporters/json.rs`, checked 2026-12-31) through
+  `tracecarbon import scaphandre-json <file>` and the existing `POST /api/v1/import`
+  (`adapter=scaphandre-json`). Each report is a gauge: `host.consumption` in microwatts
+  becomes host power over `[t_i, t_i+1)` recorded as `measured` /
+  `measured_platform_telemetry` (quality medium); `consumers[].consumption` becomes
+  per-process power recorded as `estimated` / `modeled_estimate` (quality low) because
+  Scaphandre splits host power by CPU-usage share. Consumer `container.id`/`name` map to
+  container identity and `pid`/`exe` to process identity; Kubernetes labels are absent from
+  this exporter and require explicit identity options. The final report's samples are
+  dropped, consumers missing from a report simply have no window for that interval (top N
+  only, default 10), and `cmdline` is always stored as `[redacted]`. Requires one complete
+  JSON array (a file still being appended to is rejected as invalid JSON). Optional
+  `--metric` selects `scaph_host_power_microwatts` or
+  `scaph_process_power_consumption_microwatts`; omitting it or passing `all` imports both.
+  Adds the synthetic fixture `examples/scaphandre/scaphandre_export.json`, adapter tests
+  and an API import test. Scaphandre live Prometheus querying remains not implemented.
 * **Deterministic CSV exports (v0.2).** New `tracecarbon.export` module with fixed
   `OBSERVATION_COLUMNS`, `ALLOCATION_COLUMNS` and `UNATTRIBUTED_COLUMNS`, exposed as
   `tracecarbon export {observations,allocations,unattributed}`
@@ -230,6 +247,13 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Scaphandre JSON exporter pass, 2026-12-31: local **320 Python tests passed**, 1 warning,
+  **95.95 %** coverage; ruff check/format and mypy clean. The synthetic fixture
+  `examples/scaphandre/scaphandre_export.json` imports 9 observations through
+  `tracecarbon import scaphandre-json` (3 host measured power windows, 3 container process
+  windows, 3 plain process windows) and exports 9 observation rows with no occurrence of
+  the fixture's synthetic secret command-line value. Not run against a live Scaphandre
+  daemon (no RAPL/powercap on this WSL2 host).
 * GitHub Actions run `52916541522` (commit `8064fca`): all six jobs green, documentation-only
   follow-up recording run `52916032532`.
 * GitHub Actions run `52916032532` (commit `23ced8d`): all six jobs green (Python 3.11/3.12

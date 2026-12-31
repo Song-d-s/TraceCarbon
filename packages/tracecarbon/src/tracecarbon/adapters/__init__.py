@@ -22,6 +22,7 @@ PARSERS = {
     "kepler-prometheus": _kepler.parse_kepler,
     "powerjoular-csv": _powerjoular.parse_powerjoular,
     "scaphandre-prometheus": _scaphandre.parse_scaphandre,
+    "scaphandre-json": _scaphandre.parse_scaphandre_json,
     "generic-json": parse_generic_json,
 }
 

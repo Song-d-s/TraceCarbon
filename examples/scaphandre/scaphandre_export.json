@@ -1,0 +1,106 @@
+[
+  {
+    "host": {"consumption": 40000000.0, "timestamp": 1772366400.0, "components": {"disks": []}},
+    "consumers": [
+      {
+        "exe": "/usr/local/bin/storefront",
+        "cmdline": "/usr/local/bin/storefront --api-key=synthetic-secret-value",
+        "pid": 4242,
+        "resources_usage": null,
+        "consumption": 6000000.0,
+        "timestamp": 1772366400.0,
+        "container": {"name": "/storefront", "id": "ctr-1", "runtime": "containerd", "scheduler": "docker"}
+      },
+      {
+        "exe": "/srv/checkout",
+        "cmdline": "/srv/checkout --serve",
+        "pid": 5150,
+        "resources_usage": null,
+        "consumption": 3000000.0,
+        "timestamp": 1772366400.0,
+        "container": null
+      }
+    ],
+    "sockets": [
+      {"id": 0, "consumption": 40000000.0, "domains": [], "timestamp": 1772366400.0}
+    ]
+  },
+  {
+    "host": {"consumption": 42000000.0, "timestamp": 1772366410.0, "components": {"disks": []}},
+    "consumers": [
+      {
+        "exe": "/usr/local/bin/storefront",
+        "cmdline": "/usr/local/bin/storefront --api-key=synthetic-secret-value",
+        "pid": 4242,
+        "resources_usage": null,
+        "consumption": 7500000.0,
+        "timestamp": 1772366410.0,
+        "container": {"name": "/storefront", "id": "ctr-1", "runtime": "containerd", "scheduler": "docker"}
+      },
+      {
+        "exe": "/srv/checkout",
+        "cmdline": "/srv/checkout --serve",
+        "pid": 5150,
+        "resources_usage": null,
+        "consumption": 4000000.0,
+        "timestamp": 1772366410.0,
+        "container": null
+      }
+    ],
+    "sockets": [
+      {"id": 0, "consumption": 42000000.0, "domains": [], "timestamp": 1772366410.0}
+    ]
+  },
+  {
+    "host": {"consumption": 38000000.0, "timestamp": 1772366420.0, "components": {"disks": []}},
+    "consumers": [
+      {
+        "exe": "/usr/local/bin/storefront",
+        "cmdline": "/usr/local/bin/storefront --api-key=synthetic-secret-value",
+        "pid": 4242,
+        "resources_usage": null,
+        "consumption": 5000000.0,
+        "timestamp": 1772366420.0,
+        "container": {"name": "/storefront", "id": "ctr-1", "runtime": "containerd", "scheduler": "docker"}
+      },
+      {
+        "exe": "/srv/checkout",
+        "cmdline": "/srv/checkout --serve",
+        "pid": 5150,
+        "resources_usage": null,
+        "consumption": 3500000.0,
+        "timestamp": 1772366420.0,
+        "container": null
+      }
+    ],
+    "sockets": [
+      {"id": 0, "consumption": 38000000.0, "domains": [], "timestamp": 1772366420.0}
+    ]
+  },
+  {
+    "host": {"consumption": 40000000.0, "timestamp": 1772366430.0, "components": {"disks": []}},
+    "consumers": [
+      {
+        "exe": "/usr/local/bin/storefront",
+        "cmdline": "/usr/local/bin/storefront --api-key=synthetic-secret-value",
+        "pid": 4242,
+        "resources_usage": null,
+        "consumption": 7000000.0,
+        "timestamp": 1772366430.0,
+        "container": {"name": "/storefront", "id": "ctr-1", "runtime": "containerd", "scheduler": "docker"}
+      },
+      {
+        "exe": "/srv/checkout",
+        "cmdline": "/srv/checkout --serve",
+        "pid": 5150,
+        "resources_usage": null,
+        "consumption": 3200000.0,
+        "timestamp": 1772366430.0,
+        "container": null
+      }
+    ],
+    "sockets": [
+      {"id": 0, "consumption": 40000000.0, "domains": [], "timestamp": 1772366430.0}
+    ]
+  }
+]

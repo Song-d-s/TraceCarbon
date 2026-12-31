@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +41,7 @@ def test_registry_lists_available_and_planned_with_licenses():
         "powerjoular-csv",
         "kepler-prometheus",
         "scaphandre-prometheus",
+        "scaphandre-json",
         "generic-json",
     } <= ids
     planned = {a["id"] for a in adapter_info() if a["status"] == "planned"}
@@ -51,6 +53,7 @@ def test_registry_lists_available_and_planned_with_licenses():
         "kepler-prometheus",
         "powerjoular-csv",
         "scaphandre-prometheus",
+        "scaphandre-json",
         "generic-json",
     }
     for item in adapter_info():
@@ -570,6 +573,295 @@ def test_scaphandre_example_fixture_imports_with_sample_command_shape():
     assert any(o.evidence_class == EvidenceClass.estimated for o in obs)
     assert any(o.evidence_class == EvidenceClass.measured for o in obs)
     assert "synthetic-secret-value" not in json.dumps([o.model_dump(mode="json") for o in obs])
+
+
+def _scaphandre_json_reports(hosts, consumers=None):
+    reports = []
+    for index, microwatts in enumerate(hosts):
+        ts = 1772366400.0 + index * 10
+        report_consumers = []
+        for consumer in consumers or []:
+            if index >= len(consumer["consumption"]):
+                continue
+            report_consumers.append(
+                {
+                    "exe": consumer["exe"],
+                    "cmdline": consumer.get("cmdline", f"{consumer['exe']} --serve"),
+                    "pid": consumer["pid"],
+                    "resources_usage": None,
+                    "consumption": consumer["consumption"][index],
+                    "timestamp": ts,
+                    "container": consumer.get("container"),
+                }
+            )
+        reports.append(
+            {
+                "host": {"consumption": microwatts, "timestamp": ts, "components": {"disks": []}},
+                "consumers": report_consumers,
+                "sockets": [],
+            }
+        )
+    return reports
+
+
+def test_scaphandre_json_imports_host_and_process_power_with_evidence_split():
+    fixture = Path(__file__).resolve().parent.parent / "examples" / "scaphandre" / "scaphandre_export.json"
+    text = fixture.read_text(encoding="utf-8")
+    options = ImportOptions(host_name="demo-host", source_file=fixture.name)
+    obs = scaphandre.parse_scaphandre_json(text, options)
+    # 3 host windows + 3 storefront container windows + 3 checkout process windows.
+    assert len(obs) == 9
+    assert {o.adapter for o in obs} == {"scaphandre-json"}
+    assert all(o.measurement_type == MeasurementType.power for o in obs)
+    assert all(o.unit == "W" for o in obs)
+    assert all(o.source == "scaphandre" for o in obs)
+    assert all(o.duration_seconds() == pytest.approx(10.0) for o in obs)
+
+    host = [o for o in obs if o.hardware["metric"] == scaphandre.METRIC_HOST_POWER]
+    assert [o.value for o in host] == [
+        pytest.approx(40.0),
+        pytest.approx(42.0),
+        pytest.approx(38.0),
+    ]
+    assert all(o.evidence_class == EvidenceClass.measured for o in host)
+    assert all(o.method.value == "measured_platform_telemetry" for o in host)
+    assert all(o.direct_measurement is True for o in host)
+    assert all(o.quality.grade.value == "medium" for o in host)
+    assert all(o.target.host_name == "demo-host" for o in host)
+    assert host[0].raw_reference.source_file == fixture.name
+    assert host[0].raw_reference.row == 1
+    assert host[0].raw_reference.extra["format"] == "scaphandre-json"
+    assert host[0].raw_reference.extra["raw_value_microwatts"] == pytest.approx(40_000_000.0)
+    assert host[0].hardware["format"] == "json"
+    assert any("platform telemetry" in lim for lim in host[0].quality.limitations)
+
+    container = [o for o in obs if o.target.container_id == "ctr-1"]
+    assert len(container) == 3
+    assert [o.value for o in container] == [
+        pytest.approx(6.0),
+        pytest.approx(7.5),
+        pytest.approx(5.0),
+    ]
+    proc = container[0]
+    assert proc.evidence_class == EvidenceClass.estimated
+    assert proc.method.value == "modeled_estimate"
+    assert proc.direct_measurement is False
+    assert proc.quality.grade.value == "low"
+    assert proc.target.container_name == "storefront"
+    assert proc.target.process_pid == 4242
+    assert proc.target.host_name == "demo-host"
+    assert proc.hardware["exe"] == "/usr/local/bin/storefront"
+    assert proc.hardware["container_runtime"] == "containerd"
+    assert proc.hardware["container_scheduler"] == "docker"
+    assert proc.hardware["cmdline"] == "[redacted]"
+    assert proc.hardware["labels"]["cmdline"] == "[redacted]"
+    assert any("Estimated, not measured per process" in lim for lim in proc.quality.limitations)
+    assert any("top consumers" in lim for lim in proc.quality.limitations)
+    assert "synthetic-secret-value" not in json.dumps([o.model_dump(mode="json") for o in obs])
+
+    plain = [o for o in obs if o.target.process_pid == 5150]
+    assert len(plain) == 3
+    assert [o.value for o in plain] == [
+        pytest.approx(3.0),
+        pytest.approx(4.0),
+        pytest.approx(3.5),
+    ]
+    assert plain[0].target.container_id is None
+    assert plain[0].target.host_name == "demo-host"
+    assert plain[0].hardware["exe"] == "/srv/checkout"
+
+
+def test_scaphandre_json_metric_filter_and_identity_overrides():
+    options = ImportOptions(
+        metric=scaphandre.METRIC_PROCESS_POWER,
+        host_name="demo-host",
+        container_id="ctr-override",
+        container_name="override-name",
+        service_name="storefront",
+    )
+    payload = _scaphandre_json_reports(
+        [40_000_000.0, 41_000_000.0],
+        [
+            {
+                "exe": "/srv/app",
+                "pid": 42,
+                "consumption": [6_000_000.0, 7_000_000.0],
+                "container": {"id": "ctr-1", "name": "/app", "runtime": "runc", "scheduler": "docker"},
+            }
+        ],
+    )
+    text = json.dumps(payload)
+    process_only = scaphandre.parse_scaphandre_json(text, options)
+    assert len(process_only) == 1
+    assert process_only[0].hardware["metric"] == scaphandre.METRIC_PROCESS_POWER
+    assert process_only[0].target.container_id == "ctr-override"
+    assert process_only[0].target.container_name == "override-name"
+    assert process_only[0].target.service_name == "storefront"
+    assert process_only[0].target.host_name == "demo-host"
+
+    host_only = scaphandre.parse_scaphandre_json(
+        text, ImportOptions(host_name="h", metric=scaphandre.METRIC_HOST_POWER)
+    )
+    assert len(host_only) == 1
+    assert host_only[0].hardware["metric"] == scaphandre.METRIC_HOST_POWER
+    assert host_only[0].value == pytest.approx(40.0)
+
+    for value in ("", "all", "*", "ALL"):
+        assert len(scaphandre.parse_scaphandre_json(text, ImportOptions(host_name="h", metric=value))) == 2
+
+    with pytest.raises(AdapterError, match="unsupported Scaphandre JSON metric"):
+        scaphandre.parse_scaphandre_json(
+            text, ImportOptions(host_name="h", metric=scaphandre.METRIC_HOST_ENERGY)
+        )
+
+
+def test_scaphandre_json_rejects_bad_or_missing_metric_and_bad_shapes():
+    with pytest.raises(AdapterError, match="not valid JSON"):
+        scaphandre.parse_scaphandre_json('[{"host":', ImportOptions(host_name="h"))
+    with pytest.raises(AdapterError, match="must be a JSON array"):
+        scaphandre.parse_scaphandre_json('{"host": {}}', ImportOptions(host_name="h"))
+    with pytest.raises(AdapterError, match="contains no reports"):
+        scaphandre.parse_scaphandre_json("[]", ImportOptions(host_name="h"))
+    with pytest.raises(AdapterError, match="each entry must be an object"):
+        scaphandre.parse_scaphandre_json("[1]", ImportOptions(host_name="h"))
+    with pytest.raises(AdapterError, match="host must be an object"):
+        scaphandre.parse_scaphandre_json('[{"consumers": []}]', ImportOptions(host_name="h"))
+    with pytest.raises(AdapterError, match="consumers must be a list"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps([{"host": {"consumption": 1.0, "timestamp": 1.0}, "consumers": "x"}]),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="must be an object"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps([{"host": {"consumption": 1.0, "timestamp": 1.0}, "consumers": [1]}]),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="consumption must be a number"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps([{"host": {"consumption": "x", "timestamp": 1.0}}]),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="negative value"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps(
+                [
+                    {"host": {"consumption": -1.0, "timestamp": 1.0}},
+                    {"host": {"consumption": 1.0, "timestamp": 2.0}},
+                ]
+            ),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="pid must be an integer"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps(
+                [
+                    {
+                        "host": {"consumption": 1.0, "timestamp": 1.0},
+                        "consumers": [{"exe": "/a", "pid": "42", "consumption": 1.0, "timestamp": 1.0}],
+                    }
+                ]
+            ),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="exe must be a non-empty string"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps(
+                [
+                    {
+                        "host": {"consumption": 1.0, "timestamp": 1.0},
+                        "consumers": [{"exe": "", "pid": 42, "consumption": 1.0, "timestamp": 1.0}],
+                    }
+                ]
+            ),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="container must be an object or null"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps(
+                [
+                    {
+                        "host": {"consumption": 1.0, "timestamp": 1.0},
+                        "consumers": [
+                            {
+                                "exe": "/a",
+                                "pid": 42,
+                                "consumption": 1.0,
+                                "timestamp": 1.0,
+                                "container": "ctr",
+                            }
+                        ],
+                    }
+                ]
+            ),
+            ImportOptions(host_name="h"),
+        )
+    with pytest.raises(AdapterError, match="unsupported Scaphandre JSON metric"):
+        scaphandre.parse_scaphandre_json("[]", ImportOptions(host_name="h", metric="scaph_other"))
+
+
+def test_scaphandre_json_missing_filtered_metric_and_identity_errors():
+    only_host = json.dumps(
+        [
+            {"host": {"consumption": 1_000_000.0, "timestamp": 1.0}},
+            {"host": {"consumption": 2_000_000.0, "timestamp": 2.0}},
+        ]
+    )
+    with pytest.raises(AdapterError, match="no samples of metric"):
+        scaphandre.parse_scaphandre_json(
+            only_host, ImportOptions(host_name="h", metric=scaphandre.METRIC_PROCESS_POWER)
+        )
+    with pytest.raises(AdapterError, match="carries no host name"):
+        scaphandre.parse_scaphandre_json(only_host, ImportOptions())
+    with pytest.raises(AdapterError, match="had no timestamp"):
+        scaphandre.parse_scaphandre_json('[{"host": {"consumption": 1.0}}]', ImportOptions(host_name="h"))
+    with pytest.raises(AdapterError, match="null/non-finite samples"):
+        scaphandre.parse_scaphandre_json(
+            '[{"host": {"consumption": null, "timestamp": 1.0}}]', ImportOptions(host_name="h")
+        )
+
+
+def test_scaphandre_json_skips_short_series_duplicates_and_flags_gaps():
+    # Host reports at 0, 1, 1, 101, 102 seconds: the duplicate pair is skipped and 1->101 is a gap.
+    payload = [
+        {"host": {"consumption": 10_000_000.0, "timestamp": ts}} for ts in (0.0, 1.0, 1.0, 101.0, 102.0)
+    ]
+    # A consumer that appears in only one report cannot form a window.
+    payload[0]["consumers"] = [
+        {
+            "exe": "/srv/once",
+            "pid": 7,
+            "consumption": 1_000_000.0,
+            "timestamp": 0.0,
+            "cmdline": "/srv/once --token=synthetic-once-secret",
+        }
+    ]
+    obs = scaphandre.parse_scaphandre_json(json.dumps(payload), ImportOptions(host_name="h"))
+    host = [o for o in obs if o.hardware["metric"] == scaphandre.METRIC_HOST_POWER]
+    assert len(host) == 3
+    assert [o.value for o in host] == [pytest.approx(10.0)] * 3
+    assert any("sampling gap" in w for w in host[1].quality.warnings)
+    assert not any("sampling gap" in w for w in host[0].quality.warnings)
+    assert any("fewer than two timestamped reports were skipped" in w for w in host[0].quality.warnings)
+    assert any("non-increasing timestamps were skipped" in w for w in host[0].quality.warnings)
+    assert "synthetic-once-secret" not in json.dumps([o.model_dump(mode="json") for o in host])
+
+
+def test_scaphandre_json_null_samples_are_skipped_and_short_input_errors():
+    payload = [
+        {"host": {"consumption": 10_000_000.0, "timestamp": 0.0}},
+        {"host": {"consumption": None, "timestamp": 1.0}},
+        {"host": {"consumption": 10_000_000.0, "timestamp": 2.0}},
+    ]
+    obs = scaphandre.parse_scaphandre_json(json.dumps(payload), ImportOptions(host_name="h"))
+    assert len(obs) == 1
+    assert obs[0].duration_seconds() == pytest.approx(2.0)
+    assert any("null/non-finite sample" in w for w in obs[0].quality.warnings)
+
+    with pytest.raises(AdapterError, match="no Scaphandre observations"):
+        scaphandre.parse_scaphandre_json(
+            json.dumps([{"host": {"consumption": 10_000_000.0, "timestamp": 0.0}}]),
+            ImportOptions(host_name="h"),
+        )
 
 
 # ---------------------------------------------------------------------------

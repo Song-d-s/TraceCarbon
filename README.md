@@ -135,6 +135,7 @@ validated on real runs — see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md))
 | `powerjoular-csv` | PowerJoular system or process CSV | `measured` for system power; process CPU power only | PowerJoular 2.0.0, GPL-3.0 (format import only) |
 | `kepler-prometheus` | Prometheus text snapshot of `kepler_container_cpu_joules_total` | `measured` | Kepler v0.14.3, Apache-2.0 |
 | `scaphandre-prometheus` | Prometheus text snapshot of timestamped Scaphandre host/process power or energy metrics | `measured` for host energy/power; `estimated` for per-process power | Scaphandre v1.0.3, Apache-2.0 |
+| `scaphandre-json` | Scaphandre JSON exporter array of reports (host and top consumers, epoch-second timestamps) | `measured` for host power; `estimated` for per-process power | Scaphandre v1.0.3, Apache-2.0 |
 | `generic-json` | Documented JSON observation shape | Derived per item from declared method/direct status | Your exporter |
 
 Planned and listed honestly as `planned` (no parser yet): `green-metrics-tool-export`,
@@ -156,6 +157,10 @@ tracecarbon import kepler-prometheus examples/kepler/kepler_snapshot.txt `
 # Scaphandre host/process metrics from a timestamped Prometheus-stored snapshot.
 # Scaphandre's own /metrics exporter emits no timestamps, so untimestamped scrapes are refused.
 tracecarbon import scaphandre-prometheus examples/scaphandre/scaphandre_snapshot.txt `
+  --db data/examples.db --host demo-host
+
+# Scaphandre JSON exporter output (one complete JSON array; host measured, processes estimated)
+tracecarbon import scaphandre-json examples/scaphandre/scaphandre_export.json `
   --db data/examples.db --host demo-host
 
 # Generic JSON observations
@@ -375,7 +380,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 313 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 320 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -437,9 +442,12 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 - GSF SCI-for-OpenTelemetry semantic conventions are a Pre-Draft and are not adopted as a
   wire contract; see ADR-012.
 - Green Metrics Tool and Spanergy adapters are planned, not implemented.
-- The Scaphandre adapter reads timestamped Prometheus text snapshots; Scaphandre's raw
+- The Scaphandre Prometheus adapter reads timestamped text snapshots; Scaphandre's raw
   `/metrics` output has no sample timestamps and is rejected rather than given invented
-  windows. Per-process Scaphandre power is recorded as an `estimated` share of host power.
+  windows. The `scaphandre-json` adapter reads the JSON exporter's complete report array
+  (epoch-second timestamps, top consumers per report) and requires `--host` for the host
+  series. Per-process Scaphandre power is recorded as an `estimated` share of host power
+  in both adapters. Scaphandre live querying is not built in.
 - The Kepler fetcher is verified against its unit stubs and a real Prometheus 3.17.0 range
   query, not against a live Kepler exporter (which needs a Linux host with RAPL/powercap
   and eBPF). Its fetch routes (`POST /api/v1/fetch/kepler` and
@@ -466,8 +474,9 @@ Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 * **Now (v0.1.x / v0.2):** browser e2e runs in CI against the Compose stack in Chromium
-  and Firefox, and locally on Edge. A Scaphandre Prometheus-snapshot adapter and a Kepler
-  Prometheus fetcher are available; live querying for Scaphandre is not built in. The
+  and Firefox, and locally on Edge. Scaphandre Prometheus-snapshot and JSON-export adapters
+  and a Kepler Prometheus fetcher are available; live querying for Scaphandre is not built
+  in. The
   versioned allocation policy registry ships `concurrent-equal-share/v1` (default) and
   `cpu-time-weighted/v1` with API listing and CLI/API selection; per-service multi-window
   allocation breakdown (`tracecarbon allocations`, `GET /api/v1/allocations/by-service`)
