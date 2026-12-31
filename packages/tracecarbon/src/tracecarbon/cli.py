@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
 import sys
 from datetime import UTC, datetime
@@ -20,11 +22,15 @@ from .fetch import (
     FetchError,
     fetch_kepler_snapshot,
 )
-from .schemas import SCICalculationRequest
+from .retention import DURATION_HELP, RetentionError, cutoff_from_now
+from .schemas import SCICalculationRequest, utcnow
 from .service import (
     allocation_by_service,
     correlation_summary,
     create_sci_report,
+    export_allocations_csv,
+    export_observations_csv,
+    export_unattributed_csv,
     import_kepler_fetch,
     import_text,
     run_allocation,
@@ -284,6 +290,94 @@ def cmd_allocations(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    try:
+        start = _dt(args.start, "--start")
+        end = _dt(args.end, "--end")
+    except SystemExit as exc:
+        print(exc.code, file=sys.stderr)
+        return 2
+    if start is not None and end is not None and end <= start:
+        print("error: --end must be later than --start", file=sys.stderr)
+        return 2
+    db = _open_db(args.db)
+    try:
+        if args.export_kind == "observations":
+            text = export_observations_csv(
+                db,
+                start=start,
+                end=end,
+                source=args.source,
+                service=args.service,
+                measurement_type=args.measurement_type,
+                evidence_class=args.evidence_class,
+            )
+        elif args.export_kind == "allocations":
+            text = export_allocations_csv(
+                db,
+                start=start,
+                end=end,
+                service=args.service,
+                policy=args.policy,
+                source=args.source,
+            )
+        else:
+            text = export_unattributed_csv(
+                db,
+                start=start,
+                end=end,
+                service=args.service,
+                policy=args.policy,
+                source=args.source,
+            )
+    except (AllocationPolicyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        db.close()
+
+    rows = max(0, sum(1 for _ in csv.reader(io.StringIO(text))) - 1)
+    if args.out and args.out != "-":
+        try:
+            with open(args.out, "w", encoding="utf-8", newline="") as handle:
+                handle.write(text)
+        except OSError as exc:
+            print(f"error: could not write CSV to {args.out}: {exc}", file=sys.stderr)
+            return 2
+        print(_json({"export": args.export_kind, "rows": rows, "out": args.out}))
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_prune(args: argparse.Namespace) -> int:
+    try:
+        now = _dt(args.now, "--now") or utcnow()
+    except SystemExit as exc:
+        print(exc.code, file=sys.stderr)
+        return 2
+    try:
+        cutoff = cutoff_from_now(now, args.older_than)
+    except RetentionError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    db = _open_db(args.db)
+    try:
+        result = db.prune(cutoff, dry_run=args.dry_run, vacuum=args.vacuum)
+    finally:
+        db.close()
+    result["older_than"] = args.older_than
+    result["now"] = now.isoformat()
+    print(_json(result))
+    if not args.dry_run:
+        print(
+            "NOTE: pruning removes stored rows from SQLite. It does not shrink the file unless --vacuum is "
+            "passed, and SQLite secure-delete/backups/volume copies are outside this command's control.",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def cmd_sci_calculate(args: argparse.Namespace) -> int:
     if args.request:
         raw = sys.stdin.read() if args.request == "-" else Path(args.request).read_text(encoding="utf-8")
@@ -530,6 +624,95 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Only show shares from this policy id (supported: {policy_ids})",
     )
     p_allocs.set_defaults(func=cmd_allocations)
+
+    p_export = sub.add_parser(
+        "export",
+        help="Export stored observations or current allocation shares as deterministic CSV",
+    )
+    export_sub = p_export.add_subparsers(dest="export_kind", required=True)
+    p_exp_obs = export_sub.add_parser(
+        "observations",
+        help="Export stored observations with reported/normalized values, method, evidence class and identity",
+    )
+    _common_db(p_exp_obs)
+    p_exp_obs.add_argument("--start", help="ISO-8601 lower bound; selects overlapping observation windows")
+    p_exp_obs.add_argument("--end", help="ISO-8601 upper bound; selects overlapping observation windows")
+    p_exp_obs.add_argument("--source", help="Only observations from this source")
+    p_exp_obs.add_argument("--service", help="Only observations whose target service_name matches")
+    p_exp_obs.add_argument(
+        "--measurement-type",
+        choices=["energy", "power", "carbon_emissions", "carbon_intensity"],
+    )
+    p_exp_obs.add_argument(
+        "--evidence-class",
+        choices=["measured", "estimated", "allocated", "synthetic"],
+    )
+    p_exp_obs.add_argument(
+        "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
+    )
+    p_exp_obs.set_defaults(func=cmd_export)
+
+    p_exp_alloc = export_sub.add_parser(
+        "allocations",
+        help="Export current allocation shares (one policy per observation; never summed across policies)",
+    )
+    _common_db(p_exp_alloc)
+    p_exp_alloc.add_argument("--start", help="ISO-8601 lower bound; selects overlapping observation windows")
+    p_exp_alloc.add_argument("--end", help="ISO-8601 upper bound; selects overlapping observation windows")
+    p_exp_alloc.add_argument("--service", help="Only shares allocated to this service")
+    p_exp_alloc.add_argument(
+        "--policy",
+        help=f"Only shares from this policy id (supported: {policy_ids})",
+    )
+    p_exp_alloc.add_argument("--source", help="Only shares derived from observations of this source")
+    p_exp_alloc.add_argument(
+        "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
+    )
+    p_exp_alloc.set_defaults(func=cmd_export)
+
+    p_exp_unattr = export_sub.add_parser(
+        "unattributed",
+        help="Export current unattributed energy slices per observation window and policy",
+    )
+    _common_db(p_exp_unattr)
+    p_exp_unattr.add_argument("--start", help="ISO-8601 lower bound; selects overlapping observation windows")
+    p_exp_unattr.add_argument("--end", help="ISO-8601 upper bound; selects overlapping observation windows")
+    p_exp_unattr.add_argument("--service", help="Only slices whose observation target service label matches")
+    p_exp_unattr.add_argument(
+        "--policy",
+        help=f"Only slices from this policy id (supported: {policy_ids})",
+    )
+    p_exp_unattr.add_argument("--source", help="Only slices derived from observations of this source")
+    p_exp_unattr.add_argument(
+        "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
+    )
+    p_exp_unattr.set_defaults(func=cmd_export)
+
+    p_prune = sub.add_parser(
+        "prune",
+        help="Delete stored rows strictly older than --older-than (operator retention tool)",
+    )
+    _common_db(p_prune)
+    p_prune.add_argument(
+        "--older-than",
+        required=True,
+        help=f"delete rows older than this duration before --now ({DURATION_HELP})",
+    )
+    p_prune.add_argument(
+        "--now",
+        help="anchor time (ISO-8601) used with --older-than; defaults to the current UTC time",
+    )
+    p_prune.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="count rows that would be deleted without changing the database",
+    )
+    p_prune.add_argument(
+        "--vacuum",
+        action="store_true",
+        help="rebuild the SQLite file after deleting rows (may need free disk space; never run on a backup)",
+    )
+    p_prune.set_defaults(func=cmd_prune)
 
     p_sci = sub.add_parser("sci", help="SCI calculation")
     sci_sub = p_sci.add_subparsers(dest="sci_command", required=True)

@@ -612,6 +612,209 @@ class Database:
             for r in rows
         }
 
+    # ------------------------------------------------------------------ exports
+    def export_observations(
+        self,
+        *,
+        source: str | None = None,
+        service: str | None = None,
+        measurement_type: str | None = None,
+        evidence_class: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[MeasurementObservation]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if source:
+            clauses.append("source = ?")
+            params.append(source)
+        if service:
+            clauses.append("json_extract(target, '$.service_name') = ?")
+            params.append(service)
+        if measurement_type:
+            clauses.append("measurement_type = ?")
+            params.append(measurement_type)
+        if evidence_class:
+            clauses.append("evidence_class = ?")
+            params.append(evidence_class)
+        if start:
+            clauses.append("period_end > ?")
+            params.append(_iso(start))
+        if end:
+            clauses.append("period_start < ?")
+            params.append(_iso(end))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            f"SELECT payload FROM observations {where} ORDER BY period_start, observation_id", params
+        ).fetchall()
+        return [self._row_to_obs(r) for r in rows]
+
+    def export_allocations(
+        self,
+        *,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[tuple[AllocationRecord, MeasurementObservation | None]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if service:
+            clauses.append("a.service_name = ?")
+            params.append(service)
+        if policy:
+            clauses.append("a.policy = ?")
+            params.append(policy)
+        if source:
+            clauses.append("o.source = ?")
+            params.append(source)
+        if start:
+            clauses.append("o.period_end > ?")
+            params.append(_iso(start))
+        if end:
+            clauses.append("o.period_start < ?")
+            params.append(_iso(end))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            "SELECT a.payload AS allocation_payload, o.payload AS observation_payload "
+            "FROM allocations a LEFT JOIN observations o ON o.observation_id = a.observation_id "
+            f"{where} "
+            "ORDER BY COALESCE(o.period_start, a.computed_at), a.observation_id, a.service_name, "
+            "a.span_id, a.allocation_id",
+            params,
+        ).fetchall()
+        out: list[tuple[AllocationRecord, MeasurementObservation | None]] = []
+        for row in rows:
+            record = AllocationRecord.model_validate_json(row["allocation_payload"])
+            obs = (
+                MeasurementObservation.model_validate_json(row["observation_payload"])
+                if row["observation_payload"] is not None
+                else None
+            )
+            out.append((record, obs))
+        return out
+
+    def export_unattributed(
+        self,
+        *,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if service:
+            clauses.append("u.service_name = ?")
+            params.append(service)
+        if policy:
+            clauses.append("u.policy = ?")
+            params.append(policy)
+        if source:
+            clauses.append("o.source = ?")
+            params.append(source)
+        if start:
+            clauses.append("u.window_end > ?")
+            params.append(_iso(start))
+        if end:
+            clauses.append("u.window_start < ?")
+            params.append(_iso(end))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.conn.execute(
+            "SELECT u.observation_id, u.policy, u.policy_version, u.service_name, u.window_start, "
+            "u.window_end, u.joules, u.run_id, o.source AS obs_source, "
+            "o.measurement_type AS obs_measurement_type, o.evidence_class AS obs_evidence_class "
+            "FROM allocation_unattributed u LEFT JOIN observations o ON o.observation_id = u.observation_id "
+            f"{where} ORDER BY u.window_start, u.window_end, u.observation_id",
+            params,
+        ).fetchall()
+        return [
+            {
+                "observation_id": row["observation_id"],
+                "window_start": row["window_start"],
+                "window_end": row["window_end"],
+                "service_name": row["service_name"],
+                "policy": row["policy"],
+                "policy_version": row["policy_version"],
+                "run_id": row["run_id"],
+                "unattributed_joules": float(row["joules"]),
+                "observation_source": row["obs_source"],
+                "observation_measurement_type": row["obs_measurement_type"],
+                "observation_evidence_class": row["obs_evidence_class"] or None,
+            }
+            for row in rows
+        ]
+
+    # ------------------------------------------------------------------ retention
+    @staticmethod
+    def _prune_statements(cutoff: str) -> list[tuple[str, str]]:
+        """Return (table, WHERE clause) pairs in child-before-parent deletion order.
+
+        Every predicate uses the same cutoff parameter. A row exactly at the cutoff is
+        kept: only records strictly older than the cutoff are counted or deleted.
+        """
+        orphan_or_old_obs = (
+            "WHERE observation_id IN (SELECT observation_id FROM observations WHERE period_end < ?) "
+            "OR observation_id NOT IN (SELECT observation_id FROM observations)"
+        )
+        return [
+            ("allocations", orphan_or_old_obs),
+            ("allocation_unattributed", orphan_or_old_obs),
+            ("observations", "WHERE period_end < ?"),
+            ("spans", "WHERE end_time < ?"),
+            ("allocation_runs", "WHERE window_end < ?"),
+            ("sci_reports", "WHERE created_at < ?"),
+        ]
+
+    def prune_counts(self, cutoff: datetime) -> dict[str, int]:
+        """Count rows a prune at ``cutoff`` would delete, without changing anything."""
+        cutoff_iso = _iso(cutoff)
+        assert cutoff_iso is not None  # cutoff is never None
+        counts: dict[str, int] = {}
+        for table, where in self._prune_statements(cutoff_iso):
+            row = self.conn.execute(f"SELECT COUNT(*) AS c FROM {table} {where}", [cutoff_iso]).fetchone()
+            counts[table] = int(row["c"])
+        return counts
+
+    def prune(self, cutoff: datetime, *, dry_run: bool = False, vacuum: bool = False) -> dict[str, Any]:
+        """Delete stored records strictly older than ``cutoff`` in one transaction.
+
+        Spans, observations, allocation runs and SCI reports are aged by their own end
+        or creation timestamp. Current allocation shares and unattributed slices are
+        removed when their observation is being removed (or when the observation row is
+        already missing), so derived rows never outlive the raw evidence they describe.
+        When ``vacuum`` is true the database file is also rebuilt after the commit.
+        """
+        cutoff_iso = _iso(cutoff)
+        assert cutoff_iso is not None
+        if dry_run:
+            counts = self.prune_counts(cutoff)
+            return {
+                "cutoff": cutoff_iso,
+                "dry_run": True,
+                "vacuumed": False,
+                "counts": counts,
+                "total_rows": sum(counts.values()),
+            }
+        counts = {}
+        with self.conn:
+            for table, where in self._prune_statements(cutoff_iso):
+                cursor = self.conn.execute(f"DELETE FROM {table} {where}", [cutoff_iso])
+                counts[table] = max(0, int(cursor.rowcount))
+        vacuumed = False
+        if vacuum:
+            self.conn.execute("VACUUM")
+            vacuumed = True
+        return {
+            "cutoff": cutoff_iso,
+            "dry_run": False,
+            "vacuumed": vacuumed,
+            "counts": counts,
+            "total_rows": sum(counts.values()),
+        }
+
     # ------------------------------------------------------------------ SCI reports
     def save_sci_report(self, report: SCIReport) -> None:
         with self.conn:

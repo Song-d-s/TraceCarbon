@@ -13,6 +13,7 @@ from typing import Any
 from .adapters import AdapterError, ImportOptions, adapter_info
 from .allocation import AllocationPolicyError, allocate, get_policy, policy_registry_info
 from .correlation import correlate_span
+from .export import allocations_csv, observations_csv, unattributed_csv
 from .fetch import KeplerFetchResult
 from .schemas import (
     ALLOCATION_BASIS,
@@ -20,6 +21,7 @@ from .schemas import (
     AllocationRecord,
     AllocationRun,
     CorrelationStatus,
+    EvidenceClass,
     MeasurementObservation,
     MeasurementType,
     SCIReport,
@@ -36,6 +38,9 @@ __all__ = [
     "allocation_policies_payload",
     "allocation_summary",
     "correlation_summary",
+    "export_allocations_csv",
+    "export_observations_csv",
+    "export_unattributed_csv",
     "import_kepler_fetch",
     "ingest_observations",
     "list_services",
@@ -745,6 +750,103 @@ def allocation_by_service(
         "unattributed": unattr_out,
         "unallocated_observations": unallocated,
     }
+
+
+# ---------------------------------------------------------------------------
+# CSV exports (read-only)
+# ---------------------------------------------------------------------------
+
+
+def _export_window(start: datetime | None, end: datetime | None) -> tuple[datetime | None, datetime | None]:
+    if start is not None:
+        start = ensure_utc(start)
+    if end is not None:
+        end = ensure_utc(end)
+    if start is not None and end is not None and end <= start:
+        raise ValueError("end must be later than start")
+    return start, end
+
+
+def export_observations_csv(
+    db: Database,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    source: str | None = None,
+    service: str | None = None,
+    measurement_type: str | None = None,
+    evidence_class: str | None = None,
+) -> str:
+    """Read-only CSV of stored observations, oldest window first.
+
+    ``start``/``end`` select observations whose windows overlap the half-open range;
+    each exported row keeps its full stored window. Rows are filtered by the source
+    measurement's own ``service_name`` target when ``service`` is given.
+    """
+    start, end = _export_window(start, end)
+    if measurement_type is not None:
+        try:
+            MeasurementType(measurement_type)
+        except ValueError as exc:
+            raise ValueError(f"unknown measurement_type {measurement_type!r}") from exc
+    if evidence_class is not None:
+        try:
+            EvidenceClass(evidence_class)
+        except ValueError as exc:
+            raise ValueError(f"unknown evidence_class {evidence_class!r}") from exc
+    rows = db.export_observations(
+        source=source or None,
+        service=service or None,
+        measurement_type=measurement_type,
+        evidence_class=evidence_class,
+        start=start,
+        end=end,
+    )
+    return observations_csv(rows)
+
+
+def export_allocations_csv(
+    db: Database,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    service: str | None = None,
+    policy: str | None = None,
+    source: str | None = None,
+) -> str:
+    """Read-only CSV of current allocation shares, ordered by observation window.
+
+    Only the current shares table is read (run history is never summed). Each share
+    is labelled with its policy and joined to its stored observation for source,
+    window, method/evidence class and the reported/normalized values. ``start``/``end``
+    select observations whose windows overlap the range; rows keep full windows.
+    """
+    start, end = _export_window(start, end)
+    if policy is not None:
+        get_policy(policy)  # unknown policy -> AllocationPolicyError (ValueError)
+    rows = db.export_allocations(
+        service=service or None, policy=policy or None, source=source or None, start=start, end=end
+    )
+    return allocations_csv(rows)
+
+
+def export_unattributed_csv(
+    db: Database,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    service: str | None = None,
+    policy: str | None = None,
+    source: str | None = None,
+) -> str:
+    """Read-only CSV of current unattributed slices per observation window and policy."""
+    start, end = _export_window(start, end)
+    if policy is not None:
+        get_policy(policy)
+    rows = db.export_unattributed(
+        service=service or None, policy=policy or None, source=source or None, start=start, end=end
+    )
+    return unattributed_csv(rows)
 
 
 # ---------------------------------------------------------------------------

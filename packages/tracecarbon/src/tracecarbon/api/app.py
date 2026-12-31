@@ -47,6 +47,9 @@ from ..service import (
     allocation_summary,
     correlation_summary,
     create_sci_report,
+    export_allocations_csv,
+    export_observations_csv,
+    export_unattributed_csv,
     import_kepler_fetch,
     import_text,
     list_services,
@@ -110,10 +113,24 @@ Synthetic demo data is always labelled ``evidence_class = "synthetic"``.
 
 When the server is started with ``TRACECARBON_API_TOKEN`` set, every request under
 ``/api/`` and ``/v1/`` must send ``Authorization: Bearer <token>``. ``/docs``,
-``/redoc``, ``/openapi.json`` and the bundled static UI files stay public (the UI's API
-calls still need the token, so use a reverse proxy or keep the default unauthenticated
-local mode).
+``/redoc``, ``/openapi.json`` and the bundled static UI files stay public. The bundled
+UI asks for the token in its sidebar (kept for that browser tab only) and sends it as
+``Authorization: Bearer`` on its own API calls; other clients must send the same header.
 """.strip()
+
+
+CSV_MEDIA_TYPE = "text/csv; charset=utf-8"
+CSV_RESPONSE_DOC: dict[int | str, dict[str, Any]] = {
+    200: {"content": {"text/csv": {"schema": {"type": "string"}}}}
+}
+
+
+def _csv_response(text: str, filename: str) -> Response:
+    return Response(
+        content=text,
+        media_type=CSV_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -550,6 +567,94 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail=f"allocation {allocation_id!r} not found")
         return record.model_dump(mode="json")
+
+    # ------------------------------------------------------------------ CSV exports (read-only)
+    @app.get(
+        "/api/v1/export/observations",
+        tags=["exports"],
+        summary="Export stored observations as deterministic CSV (read-only)",
+        responses=CSV_RESPONSE_DOC,
+    )
+    def export_observations_route(
+        db: DbDep,
+        window: WindowDep,
+        source: str | None = None,
+        service: str | None = None,
+        measurement_type: Annotated[
+            str | None, Query(pattern="^(energy|power|carbon_emissions|carbon_intensity)$")
+        ] = None,
+        evidence_class: Annotated[
+            str | None, Query(pattern="^(measured|estimated|allocated|synthetic)$")
+        ] = None,
+    ) -> Response:
+        start, end = window
+        try:
+            text = export_observations_csv(
+                db,
+                start=start,
+                end=end,
+                source=source or None,
+                service=service or None,
+                measurement_type=measurement_type or None,
+                evidence_class=evidence_class or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _csv_response(text, "tracecarbon-observations.csv")
+
+    @app.get(
+        "/api/v1/export/allocations",
+        tags=["exports"],
+        summary="Export current allocation shares as deterministic CSV (read-only)",
+        responses=CSV_RESPONSE_DOC,
+    )
+    def export_allocations_route(
+        db: DbDep,
+        window: WindowDep,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+    ) -> Response:
+        start, end = window
+        try:
+            text = export_allocations_csv(
+                db,
+                start=start,
+                end=end,
+                service=service or None,
+                policy=policy or None,
+                source=source or None,
+            )
+        except ValueError as exc:  # includes unknown policy and inverted window
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _csv_response(text, "tracecarbon-allocations.csv")
+
+    @app.get(
+        "/api/v1/export/unattributed",
+        tags=["exports"],
+        summary="Export current unattributed energy slices as deterministic CSV (read-only)",
+        responses=CSV_RESPONSE_DOC,
+    )
+    def export_unattributed_route(
+        db: DbDep,
+        window: WindowDep,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+    ) -> Response:
+        start, end = window
+        try:
+            text = export_unattributed_csv(
+                db,
+                start=start,
+                end=end,
+                service=service or None,
+                policy=policy or None,
+                source=source or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _csv_response(text, "tracecarbon-unattributed.csv")
 
     # ------------------------------------------------------------------ scientific reports
     @app.post(
