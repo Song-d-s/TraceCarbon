@@ -230,6 +230,21 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `52916032532` (commit `23ced8d`): all six jobs green (Python 3.11/3.12
+  on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e against the Compose stack), Dependency review skipped on push.
+  Includes deterministic CSV exports and `tracecarbon prune`, plus the allocation-policy
+  selector, Services allocation breakdown view, Kepler fetch form and sidebar API token
+  control.
+* CSV export, retention and web UI pass, 2026-12-31: local **313 Python tests passed** (11
+  new in `tests/test_export.py`, 26 in `tests/test_retention.py`), **96.16 %** coverage,
+  ruff check/format and mypy clean; web **22 Vitest tests passed**, lint/typecheck/build
+  clean and `npm audit` found 0 vulnerabilities; Chromium+Firefox Playwright+axe e2e passed
+  against a freshly seeded server after adding keyboard-accessible table wrappers flagged
+  by the first run; CLI smoke exported observations/allocations/unattributed CSVs and ran
+  `prune --dry-run`/`--vacuum`.
+* GitHub Actions run `52715135420` (commit `060f4cb`): all six jobs green,
+  documentation-only follow-up recording run `52714675812`.
 * GitHub Actions run `52714675812` (commit `aa26ef9`): all six jobs green, documentation-only
   follow-up recording run `52714256098`.
 * GitHub Actions run `52714256098` (commit `2d22409`): all six jobs green (Python 3.11/3.12

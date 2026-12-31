@@ -83,7 +83,9 @@ Workflow runs observed through the GitHub API:
 | CI `52709288911` (commit `73fc669`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including the per-service multi-window allocation breakdown, migration v2 and `allocation_unattributed` |
 | CI `52709806054` (commit `ca6bbb6`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52709288911` |
 | CI `52714256098` (commit `2d22409`) | push to `main` | **Success** — all six jobs green (Python 3.11/3.12 × Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including optional bearer-token API authentication and Compose/Collector/feeder/health-check forwarding |
-| CI `52714675812` (commit `aa26ef9`) | push to `main` | **Success** — all six jobs green; documentation-only follow-up recording run `52714256098` |
+| CI `52714675812` (commit `aa26ef9`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52714256098` |
+| CI `52715135420` (commit `060f4cb`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52714675812` |
+| CI `52916032532` (commit `23ced8d`) | push to `main` | **Success** - all six jobs green (Python 3.11/3.12 x Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including deterministic CSV export API/CLI, operator retention pruning, policy selector, allocation breakdown view, explicit Kepler fetch form and sidebar API token control |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets
@@ -440,10 +442,11 @@ Overview policy copy). Executed:
   `prune --dry-run` and `prune --vacuum` with exit 0 and per-table JSON counts;
 * API description updated so `/docs` explains the sidebar token UI, and `CSV_RESPONSE_DOC`
   is typed as `dict[int | str, dict[str, Any]]` for mypy;
-* GitHub Actions run pending at the time of writing this paragraph; it is recorded in the
-  table above and in CHANGELOG after completion. This pass addresses the earlier "not
-  changed" notes for the auth and breakdown passes below (the UI now has a token prompt,
-  policy selector, breakdown view and fetch form).
+* GitHub Actions run `52916032532` (commit `23ced8d`): all six jobs green (Python 3.11/3.12
+  on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e against the Compose stack), Dependency review skipped on push. This
+  pass addresses the earlier "not changed" notes for the auth and breakdown passes below
+  (the UI now has a token prompt, policy selector, breakdown view and fetch form).
 
 ### v0.2 optional API authentication pass (2026-12-30)
 
