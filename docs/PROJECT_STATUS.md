@@ -86,6 +86,7 @@ Workflow runs observed through the GitHub API:
 | CI `52714675812` (commit `aa26ef9`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52714256098` |
 | CI `52715135420` (commit `060f4cb`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52714675812` |
 | CI `52916032532` (commit `23ced8d`) | push to `main` | **Success** - all six jobs green (Python 3.11/3.12 x Ubuntu/Windows, Web UI, Docker build with Trivy + Compose smoke test + Chromium/Firefox e2e); Dependency review skipped on push. First run including deterministic CSV export API/CLI, operator retention pruning, policy selector, allocation breakdown view, explicit Kepler fetch form and sidebar API token control |
+| CI `52916541522` (commit `8064fca`) | push to `main` | **Success** - all six jobs green; documentation-only follow-up recording run `52916032532` |
 
 Release <https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.1.0> was reviewed and
 published as a **pre-release** (alpha) from the workflow's draft, with the three assets

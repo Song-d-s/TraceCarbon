@@ -230,6 +230,8 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `52916541522` (commit `8064fca`): all six jobs green, documentation-only
+  follow-up recording run `52916032532`.
 * GitHub Actions run `52916032532` (commit `23ced8d`): all six jobs green (Python 3.11/3.12
   on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
   Chromium/Firefox e2e against the Compose stack), Dependency review skipped on push.
