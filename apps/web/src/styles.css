@@ -2505,3 +2505,117 @@ a:hover {
     padding-right: 16px;
   }
 }
+
+/* ------------------------------------------------------------------ API token control (sidebar) */
+
+.token-control {
+  margin: 10px 0 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.token-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.token-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.token-state {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.token-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.token-input {
+  flex: 1 1 110px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+
+.token-form .btn.is-small {
+  min-height: 36px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.token-hint {
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.token-error {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #fecaca;
+}
+
+.token-ok {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--measured);
+}
+
+/* ------------------------------------------------------------------ allocation breakdown */
+
+.breakdown-item {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(10, 18, 32, 0.35);
+  min-width: 0;
+}
+
+.breakdown-head {
+  align-items: flex-start;
+}
+
+.breakdown-name {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.breakdown-details {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.breakdown-details > summary {
+  cursor: pointer;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  color: var(--fg-soft);
+  font-size: 12.5px;
+}

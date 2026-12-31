@@ -1,11 +1,15 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { setAuthToken } from '../auth';
 import type {
   AdaptersResponse,
+  AllocationByServiceResponse,
+  AllocationPoliciesResponse,
   CorrelationSummary,
   HealthResponse,
+  KeplerFetchResponse,
   MeasurementDetail,
   MeasurementsResponse,
   Overview,
@@ -366,6 +370,252 @@ const ADAPTERS: AdaptersResponse = {
   planned: ['green-metrics-tool-export'],
 };
 
+const POLICIES: AllocationPoliciesResponse = {
+  default: 'concurrent-equal-share/v1',
+  policies: [
+    {
+      id: 'concurrent-equal-share/v1',
+      version: '1',
+      title: 'Concurrent equal share',
+      description: 'Each observation window is divided equally among the eligible spans active in it.',
+      basis: 'equal_time_share',
+      default: true,
+      assumptions: ['Uniform power within the observation window.'],
+      limitations: ['Policy share, not a measurement.'],
+      parameters: [],
+    },
+    {
+      id: 'cpu-time-weighted/v1',
+      version: '1',
+      title: 'CPU-time weighted',
+      description: 'Eligible spans share each window in proportion to declared CPU time or span duration.',
+      basis: 'cpu_time',
+      default: false,
+      assumptions: ['Weights follow declared CPU time or span duration.'],
+      limitations: ['Wall-clock fallback is a proxy for CPU time.'],
+      parameters: [
+        { name: 'cpu_time_attribute', value: 'tracecarbon.cpu_time_ms', description: 'Span attribute holding CPU time in milliseconds.' },
+        { name: 'weight_unit', value: 'ms', description: 'Unit of the weight.' },
+        { name: 'fallback_weight_basis', value: 'span_duration_ms', description: 'Used when the attribute is missing.' },
+      ],
+    },
+  ],
+};
+
+const BREAKDOWN: AllocationByServiceResponse = {
+  scope: { start: null, end: null, service_name: null, policy: null },
+  evidence_class: 'allocated',
+  note: 'Current stored allocation shares grouped by service, policy and observation window. Shares are policy results, not measurements.',
+  mixed_policies: true,
+  policies: [
+    {
+      policy: 'concurrent-equal-share/v1',
+      policy_version: '1',
+      policy_parameters: {},
+      basis: 'equal_time_share',
+      registered: true,
+      title: 'Concurrent equal share',
+      assumptions: ['Uniform power within the observation window.'],
+      limitations: ['Policy share, not a measurement.'],
+    },
+    {
+      policy: 'cpu-time-weighted/v1',
+      policy_version: '1',
+      policy_parameters: { cpu_time_attribute: 'tracecarbon.cpu_time_ms' },
+      basis: 'cpu_time',
+      registered: true,
+      title: 'CPU-time weighted',
+      assumptions: ['Weights follow declared CPU time or span duration.'],
+      limitations: ['Wall-clock fallback is a proxy for CPU time.'],
+    },
+  ],
+  totals_by_policy: [
+    {
+      policy: 'concurrent-equal-share/v1',
+      policy_version: '1',
+      policy_parameters: {},
+      basis: 'equal_time_share',
+      allocated_joules: 400,
+      allocated_kwh: 400 / 3_600_000,
+      unattributed_joules: 0,
+      unattributed_kwh: 0,
+      matched_observation_joules: 400,
+      conservation_ratio: 1,
+      services: 1,
+      spans: 1,
+      allocations: 1,
+      windows: 1,
+      incomplete_windows: 0,
+    },
+    {
+      policy: 'cpu-time-weighted/v1',
+      policy_version: '1',
+      policy_parameters: { cpu_time_attribute: 'tracecarbon.cpu_time_ms' },
+      basis: 'cpu_time',
+      allocated_joules: 30,
+      allocated_kwh: 30 / 3_600_000,
+      unattributed_joules: 30,
+      unattributed_kwh: 30 / 3_600_000,
+      matched_observation_joules: 60,
+      conservation_ratio: 0.5,
+      services: 1,
+      spans: 1,
+      allocations: 1,
+      windows: 1,
+      incomplete_windows: 1,
+    },
+  ],
+  services: [
+    {
+      service_name: 'storefront',
+      policy: 'concurrent-equal-share/v1',
+      policy_version: '1',
+      policy_parameters: {},
+      basis: 'equal_time_share',
+      evidence_class: 'allocated',
+      allocated_joules: 400,
+      allocated_kwh: 400 / 3_600_000,
+      spans: 1,
+      traces: 1,
+      allocations: 1,
+      incomplete_windows: 0,
+      assumptions: ['Uniform power within the observation window.'],
+      limitations: ['Policy share, not a measurement.'],
+      windows: [
+        {
+          observation_id: 'obs-1',
+          window_start: '2026-03-01T12:00:00Z',
+          window_end: '2026-03-01T12:00:10Z',
+          observation_source: 'synthetic.fixture',
+          observation_evidence_class: 'synthetic',
+          observation_energy_joules: 1000,
+          observation_allocated_joules_total: 400,
+          unattributed_joules: 0,
+          conservation_ratio: 1,
+          fully_attributed: true,
+          allocated_joules: 400,
+          allocated_kwh: 400 / 3_600_000,
+          share_fraction_of_observation: 0.4,
+          spans: 1,
+          traces: 1,
+          allocations: 1,
+          run_ids: ['run-equal-1'],
+          target_bases: ['container_id'],
+          quality_grades: ['medium'],
+        },
+      ],
+    },
+    {
+      service_name: 'storefront',
+      policy: 'cpu-time-weighted/v1',
+      policy_version: '1',
+      policy_parameters: { cpu_time_attribute: 'tracecarbon.cpu_time_ms', weight_unit: 'ms', fallback_weight_basis: 'span_duration_ms' },
+      basis: 'cpu_time',
+      evidence_class: 'allocated',
+      allocated_joules: 30,
+      allocated_kwh: 30 / 3_600_000,
+      spans: 1,
+      traces: 1,
+      allocations: 1,
+      incomplete_windows: 1,
+      assumptions: ['Weights follow declared CPU time or span duration.'],
+      limitations: ['Wall-clock fallback is a proxy for CPU time.'],
+      windows: [
+        {
+          observation_id: 'obs-2',
+          window_start: '2026-03-01T12:00:20Z',
+          window_end: '2026-03-01T12:00:30Z',
+          observation_source: 'powerjoular.csv',
+          observation_evidence_class: 'measured',
+          observation_energy_joules: 60,
+          observation_allocated_joules_total: 30,
+          unattributed_joules: 30,
+          conservation_ratio: 0.5,
+          fully_attributed: false,
+          allocated_joules: 30,
+          allocated_kwh: 30 / 3_600_000,
+          share_fraction_of_observation: 0.5,
+          spans: 1,
+          traces: 1,
+          allocations: 1,
+          run_ids: ['run-weighted-1'],
+          target_bases: ['host_id'],
+          quality_grades: ['medium'],
+        },
+      ],
+    },
+  ],
+  unattributed: [
+    {
+      observation_id: 'obs-2',
+      service_name: 'checkout',
+      window_start: '2026-03-01T12:00:20Z',
+      window_end: '2026-03-01T12:00:30Z',
+      unattributed_joules: 30,
+      unattributed_kwh: 30 / 3_600_000,
+      observation_energy_joules: 60,
+      observation_allocated_joules_total: 30,
+      run_id: 'run-weighted-1',
+      policy: 'cpu-time-weighted/v1',
+      policy_version: '1',
+    },
+  ],
+  unallocated_observations: [
+    {
+      observation_id: 'obs-3',
+      service_name: 'checkout',
+      source: 'powerjoular.csv',
+      window_start: '2026-03-01T12:05:00Z',
+      window_end: '2026-03-01T12:06:00Z',
+      observation_evidence_class: 'measured',
+      observation_energy_joules: 12,
+      reason: 'no current allocation shares or unattributed slice: run an allocation, or the observation was skipped',
+    },
+  ],
+};
+
+function breakdownFor(url: URL): AllocationByServiceResponse {
+  const policy = url.searchParams.get('policy');
+  const service = url.searchParams.get('service');
+  const start = url.searchParams.get('start');
+  const end = url.searchParams.get('end');
+  const totals = policy ? BREAKDOWN.totals_by_policy.filter((total) => total.policy === policy) : BREAKDOWN.totals_by_policy;
+  return {
+    ...BREAKDOWN,
+    scope: { start, end, service_name: service, policy },
+    mixed_policies: totals.length > 1,
+    totals_by_policy: totals,
+    services: service ? BREAKDOWN.services.filter((item) => item.service_name === service) : BREAKDOWN.services,
+  };
+}
+
+const KEPLER_RESULT: KeplerFetchResponse = {
+  fetch: {
+    adapter: 'kepler-prometheus',
+    metric: 'kepler_container_cpu_joules_total',
+    zone: 'package',
+    query_url: 'http://127.0.0.1:9090/api/v1/query_range',
+    promql: 'kepler_container_cpu_joules_total{zone="package"}',
+    query_start: '2026-03-01T12:00:00Z',
+    query_end: '2026-03-01T12:00:30Z',
+    query_step: '15s',
+    series: 2,
+    samples: 5,
+    skipped_non_finite: 0,
+  },
+  import: {
+    inserted: 3,
+    duplicates_skipped: 0,
+    total_parsed: 3,
+    sources: ['kepler'],
+    evidence_classes: ['measured'],
+    synthetic: false,
+    adapter: 'kepler-prometheus',
+    preview: [],
+    preview_truncated: false,
+  },
+};
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -452,6 +702,15 @@ function installFetch() {
     if (path === '/api/v1/measurements') return jsonResponse(MEASUREMENTS);
     if (path === '/api/v1/measurements/obs-1') return jsonResponse(OBSERVATION);
     if (path === '/api/v1/adapters') return jsonResponse(ADAPTERS);
+    if (path === '/api/v1/allocation-policies') return jsonResponse(POLICIES);
+    if (path === '/api/v1/allocations/by-service') return jsonResponse(breakdownFor(url));
+    if (path === '/api/v1/fetch/kepler' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { url?: string };
+      if (String(body.url ?? '').includes('unreachable')) {
+        return jsonResponse({ detail: 'Prometheus endpoint returned HTTP 500' }, 502);
+      }
+      return jsonResponse(KEPLER_RESULT);
+    }
     if (path === '/api/v1/sci/reports') return jsonResponse({ reports, total: reports.length, limit: 30, offset: 0 } satisfies SCIReportsResponse);
     if (path === '/api/v1/sci/calculate' && method === 'POST') {
       const report = buildReport(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
@@ -460,8 +719,14 @@ function installFetch() {
       return jsonResponse(report);
     }
     if (path === '/api/v1/allocations/run' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { policy?: string };
       return jsonResponse({
-        run: { run_id: 'run-new', conservation_ratio: 1, created_at: '2026-12-27T00:00:00Z' },
+        run: {
+          run_id: 'run-new',
+          policy: body.policy ?? POLICIES.default,
+          conservation_ratio: 1,
+          created_at: '2026-12-27T00:00:00Z',
+        },
         records_stored: 1,
       });
     }
@@ -477,10 +742,12 @@ function renderAt(hash: string) {
 }
 
 beforeEach(() => {
+  setAuthToken('');
   installFetch();
 });
 
 afterEach(() => {
+  setAuthToken('');
   vi.unstubAllGlobals();
   window.location.hash = '';
 });
@@ -501,8 +768,49 @@ describe('Services page', () => {
     expect(await screen.findByRole('heading', { name: 'Services under the lens.' })).toBeInTheDocument();
     expect(await screen.findByText('Correlation coverage')).toBeInTheDocument();
     expect((await screen.findAllByText('storefront')).length).toBeGreaterThan(0);
-    expect(screen.getByText('container_id')).toBeInTheDocument();
-    expect(screen.getByText('400 J')).toBeInTheDocument();
+    expect(screen.getAllByText('container_id').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('400 J').length).toBeGreaterThan(0);
+  });
+
+  it('shows the per-service, multi-policy, multi-window breakdown without combining policies', async () => {
+    renderAt('#/services');
+    expect(await screen.findByRole('heading', { name: 'Allocation by service and window' })).toBeInTheDocument();
+    expect(await screen.findByText('Mixed policies')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Totals by policy · never combined' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Services under concurrent-equal-share/v1' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Services under cpu-time-weighted/v1' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Unattributed energy · held at the observation level' })).toBeInTheDocument();
+    expect(screen.getByText(/observation was skipped/)).toBeInTheDocument();
+    expect(screen.getAllByText('incomplete').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('30 J').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('applies breakdown filters and rejects an inverted window before calling the API', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    renderAt('#/services');
+    await screen.findByRole('heading', { name: 'Allocation by service and window' });
+    await screen.findByRole('heading', { name: 'Totals by policy · never combined' });
+
+    fireEvent.change(screen.getByLabelText(/Window start/), { target: { value: '2026-03-01T12:10' } });
+    fireEvent.change(screen.getByLabelText(/Window end/), { target: { value: '2026-03-01T12:00' } });
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+    expect(await screen.findByText('The window end must be later than the window start.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Window start/), { target: { value: '2026-03-01T12:00' } });
+    fireEvent.change(screen.getByLabelText(/Window end/), { target: { value: '2026-03-01T12:10' } });
+    await user.selectOptions(screen.getByLabelText('Policy'), 'cpu-time-weighted/v1');
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input]) =>
+        String(input).startsWith('/api/v1/allocations/by-service?'),
+      );
+      const query = new URL(String(call?.[0]), 'http://localhost').searchParams;
+      expect(query.get('policy')).toBe('cpu-time-weighted/v1');
+      expect(query.get('start')).toBe('2026-03-01T12:00:00.000Z');
+      expect(query.get('end')).toBe('2026-03-01T12:10:00.000Z');
+    });
+    expect(await screen.findByText('Scope: observations overlapping 2026-03-01 12:00Z → 2026-03-01 12:10Z (full observation windows kept) · policy cpu-time-weighted/v1.')).toBeInTheDocument();
   });
 });
 
@@ -535,6 +843,23 @@ describe('Trace detail', () => {
     expect(within(detail).getByText('correlated')).toBeInTheDocument();
     expect(within(detail).getByText(/Equal share of 1000 J/)).toBeInTheDocument();
     expect(within(detail).getByText('Policy allocation, not a measurement.')).toBeInTheDocument();
+  });
+
+  it('runs the selected allocation policy and reports it in the result notice', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    renderAt(`#/traces/${'a'.repeat(32)}`);
+    const select = await screen.findByLabelText('Allocation policy');
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(select).toHaveValue('concurrent-equal-share/v1');
+    expect(within(select).getByRole('option', { name: /Concurrent equal share · concurrent-equal-share\/v1/ })).toBeInTheDocument();
+    await user.selectOptions(select, 'cpu-time-weighted/v1');
+    await user.click(screen.getByRole('button', { name: 'Run allocation policy' }));
+    expect(
+      await screen.findByText(/Allocation run run-new \(cpu-time-weighted\/v1\) stored 1 shares; conservation ratio 1\./),
+    ).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([input]) => String(input) === '/api/v1/allocations/run');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ policy: 'cpu-time-weighted/v1' });
   });
 });
 
@@ -603,5 +928,113 @@ describe('Integrations page', () => {
     expect(screen.getByText('Modelled estimate, not a direct measurement.')).toBeInTheDocument();
     expect(screen.getByText('Per-process power is an estimated share.')).toBeInTheDocument();
     expect(screen.getByText('POST /v1/traces')).toBeInTheDocument();
+  });
+
+  it('validates and submits an explicit Kepler snapshot fetch', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    renderAt('#/integrations');
+    const submit = await screen.findByRole('button', { name: 'Fetch and import snapshot' });
+    await user.click(submit);
+    expect(await screen.findByText('Enter the Prometheus-compatible base URL to query.')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Prometheus-compatible base URL/), 'http://127.0.0.1:9090');
+    fireEvent.change(screen.getByLabelText(/Query start/), { target: { value: '2026-03-01T12:00' } });
+    fireEvent.change(screen.getByLabelText(/Query end/), { target: { value: '2026-03-01T12:00' } });
+    await user.click(submit);
+    expect(await screen.findByText('The query end must be later than the query start.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === '/api/v1/fetch/kepler')).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/Query end/), { target: { value: '2026-03-01T12:00:30' } });
+    await user.type(screen.getByLabelText('Service name'), 'storefront');
+    await user.click(submit);
+    expect(
+      await screen.findByText('Imported 3 observations from 2 series; 0 duplicates skipped.'),
+    ).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([input]) => String(input) === '/api/v1/fetch/kepler');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      url: 'http://127.0.0.1:9090',
+      start: '2026-03-01T12:00:00.000Z',
+      end: '2026-03-01T12:00:30.000Z',
+      step: '15s',
+      metric: 'kepler_container_cpu_joules_total',
+      zone: 'package',
+      timeout_seconds: 10,
+      service: 'storefront',
+    });
+    expect(screen.getByText('http://127.0.0.1:9090/api/v1/query_range')).toBeInTheDocument();
+    expect(screen.getByText('2 series · 5 samples · 0 non-finite skipped')).toBeInTheDocument();
+  });
+
+  it('shows an upstream Kepler fetch failure without treating it as a result', async () => {
+    const user = userEvent.setup();
+    renderAt('#/integrations');
+    await user.type(await screen.findByLabelText(/Prometheus-compatible base URL/), 'http://unreachable:9090');
+    fireEvent.change(screen.getByLabelText(/Query start/), { target: { value: '2026-03-01T12:00' } });
+    fireEvent.change(screen.getByLabelText(/Query end/), { target: { value: '2026-03-01T12:01' } });
+    await user.click(screen.getByRole('button', { name: 'Fetch and import snapshot' }));
+    expect(await screen.findByText('Prometheus endpoint returned HTTP 500')).toBeInTheDocument();
+    expect(screen.queryByText(/Imported/)).not.toBeInTheDocument();
+  });
+});
+
+describe('API token handling', () => {
+  it('attaches the bearer token to API requests and refetches when it changes', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    const token = 'a'.repeat(24);
+    setAuthToken(token);
+    renderAt('#/overview');
+    await screen.findByRole('heading', { name: 'The evidence ledger.' });
+    const first = fetchMock.mock.calls.find(([input]) => String(input) === '/api/v1/overview');
+    expect((first?.[1]?.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
+    expect(screen.queryByText(token)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Forget' }));
+    await waitFor(() => {
+      const overviewCalls = fetchMock.mock.calls.filter(([input]) => String(input) === '/api/v1/overview');
+      expect(overviewCalls.length).toBeGreaterThan(1);
+      expect((overviewCalls.at(-1)?.[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+    });
+    expect(screen.getByText('not set')).toBeInTheDocument();
+  });
+
+  it('validates the token length before saving', async () => {
+    const user = userEvent.setup();
+    renderAt('#/overview');
+    await screen.findByRole('heading', { name: 'The evidence ledger.' });
+    await user.type(screen.getByLabelText('API token'), 'too-short');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter the API token (at least 16 characters).')).toBeInTheDocument();
+    expect(screen.getByText('not set')).toBeInTheDocument();
+  });
+
+  it('prompts for a token after a 401 response and recovers once a valid token is saved', async () => {
+    const token = 'b'.repeat(24);
+    const base = installFetch();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        if (headers.Authorization !== `Bearer ${token}`) {
+          return jsonResponse({ detail: 'authentication required' }, 401);
+        }
+        return base(input, init);
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt('#/overview');
+    expect(await screen.findByText('API token required')).toBeInTheDocument();
+    expect(screen.getByText('This API requires a token. Paste it above and save.')).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText('Authentication required. Enter the API token in the sidebar.')).length,
+    ).toBeGreaterThan(0);
+
+    await user.type(screen.getByLabelText('API token'), token);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Token saved for this tab.')).toBeInTheDocument();
+    expect((await screen.findAllByText(/API v/)).length).toBeGreaterThan(0);
+    expect(await screen.findByRole('heading', { name: 'The evidence ledger.' })).toBeInTheDocument();
+    expect(screen.getByText('stored · this tab')).toBeInTheDocument();
   });
 });

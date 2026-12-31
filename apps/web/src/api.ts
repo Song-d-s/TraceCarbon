@@ -1,3 +1,5 @@
+import { getAuthToken } from './auth';
+
 export class ApiError extends Error {
   status: number;
   detail: string;
@@ -9,6 +11,8 @@ export class ApiError extends Error {
     this.detail = detail;
   }
 }
+
+export const AUTH_REQUIRED_MESSAGE = 'Authentication required. Enter the API token in the sidebar.';
 
 function describeDetail(body: unknown): string | null {
   if (body == null) return null;
@@ -32,10 +36,22 @@ function describeDetail(body: unknown): string | null {
   return null;
 }
 
+function requestHeaders(accept: string): Record<string, string> {
+  const headers: Record<string, string> = { Accept: accept };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+function failure(status: number, body: unknown): ApiError {
+  if (status === 401) return new ApiError(401, AUTH_REQUIRED_MESSAGE);
+  return new ApiError(status, describeDetail(body) ?? `Request failed with HTTP ${status}.`);
+}
+
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, { headers: { Accept: 'application/json' }, signal });
+    response = await fetch(path, { headers: requestHeaders('application/json'), signal });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiError(0, 'Cannot reach the TraceCarbon API. Is `tracecarbon serve` running?');
@@ -47,7 +63,7 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
     } catch {
       // Keep null; the status code is enough to describe the failure.
     }
-    throw new ApiError(response.status, describeDetail(body) ?? `Request failed with HTTP ${response.status}.`);
+    throw failure(response.status, body);
   }
   return (await response.json()) as T;
 }
@@ -56,11 +72,12 @@ export async function apiSend<T>(
   path: string,
   options: { method?: string; json?: unknown; form?: FormData },
 ): Promise<T> {
-  const init: RequestInit = { method: options.method ?? 'POST', headers: { Accept: 'application/json' } };
+  const headers = requestHeaders('application/json');
+  const init: RequestInit = { method: options.method ?? 'POST', headers };
   if (options.form) {
     init.body = options.form;
   } else if (options.json !== undefined) {
-    init.headers = { ...init.headers, 'Content-Type': 'application/json' };
+    headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.json);
   }
   let response: Response;
@@ -76,7 +93,7 @@ export async function apiSend<T>(
     // Non-JSON response; handled below.
   }
   if (!response.ok) {
-    throw new ApiError(response.status, describeDetail(body) ?? `Request failed with HTTP ${response.status}.`);
+    throw failure(response.status, body);
   }
   return body as T;
 }

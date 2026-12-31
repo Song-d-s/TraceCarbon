@@ -4,6 +4,7 @@ import { PageHead } from '../components/PageHead';
 import { EmptyState, ErrorNotice, EvidenceBadge, Icon, Loading, Notice, Panel } from '../components/ui';
 import { fmtNumber, formatDateTime, formatDuration, formatJoules, percent } from '../format';
 import { useApi } from '../hooks/useApi';
+import { AllocationBreakdownPanel } from './AllocationBreakdown';
 
 export function ServicesPage() {
   const services = useApi<ServicesResponse>('/api/v1/services');
@@ -136,7 +137,7 @@ export function ServicesPage() {
           <Panel
             title="Service ledger"
             eyebrow={`${items.length} ${items.length === 1 ? 'service' : 'services'}`}
-            description="Durations are wall-clock span durations. Correlation counts are derived live; allocated energy comes from the stored allocation policy output."
+            description="Durations are wall-clock span durations. Correlation counts are derived live. Allocated energy sums current stored shares across policies for orientation only — the breakdown below keeps each policy, service and observation window separate."
             flush
           >
             <div className="table-wrap">
@@ -148,7 +149,7 @@ export function ServicesPage() {
                     <th scope="col" className="is-right">Errors</th>
                     <th scope="col" className="is-right">p50 / p95</th>
                     <th scope="col">Correlation</th>
-                    <th scope="col" className="is-right">Allocated energy</th>
+                    <th scope="col" className="is-right">Allocated energy (all policies)</th>
                     <th scope="col">Last seen</th>
                     <th scope="col"><span className="sr-only">Open</span></th>
                   </tr>
@@ -232,6 +233,8 @@ export function ServicesPage() {
               </Notice>
             </div>
           </Panel>
+
+          <AllocationBreakdownPanel services={items.map((service) => service.service_name)} />
         </div>
       )}
     </>

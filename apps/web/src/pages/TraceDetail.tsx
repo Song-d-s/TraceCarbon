@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { apiSend, errorMessage } from '../api';
 import { hrefFor, useHashLocation } from '../router';
-import type { AllocationRun, SpanRecord, TraceDetail, TraceSpanModel } from '../types';
+import type { AllocationPoliciesResponse, AllocationRun, SpanRecord, TraceDetail, TraceSpanModel } from '../types';
 import { PageHead } from '../components/PageHead';
 import {
   Badge,
@@ -287,11 +287,16 @@ function SpanDetail({ model, serviceColor }: { model: TraceSpanModel; serviceCol
 export function TraceDetailPage({ traceId }: { traceId: string }) {
   const { navigate } = useHashLocation();
   const detail = useApi<TraceDetail>(`/api/v1/traces/${encodeURIComponent(traceId)}`);
-  // Selection and run feedback are tied to the trace id they belong to, so navigating to
-  // another trace resets them without an effect that writes state.
+  const policyRegistry = useApi<AllocationPoliciesResponse>('/api/v1/allocation-policies');
+  // Selection, policy choice and run feedback are tied to the trace id they belong to, so
+  // navigating to another trace resets them without an effect that writes state.
   const [selection, setSelection] = useState<{ traceId: string; spanId: string } | null>(null);
   const selectedId = selection?.traceId === traceId ? selection.spanId : null;
   const setSelectedId = (spanId: string) => setSelection({ traceId, spanId });
+  const [policySelection, setPolicySelection] = useState<{ traceId: string; policy: string } | null>(null);
+  const registry = policyRegistry.data;
+  const selectedPolicy =
+    (policySelection?.traceId === traceId ? policySelection.policy : null) ?? registry?.default ?? '';
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<{ traceId: string; tone: 'ok' | 'danger'; text: string } | null>(null);
   const runMessage = message?.traceId === traceId ? message : null;
@@ -328,11 +333,12 @@ export function TraceDetailPage({ traceId }: { traceId: string }) {
     setRunMessage(null);
     try {
       const response = await apiSend<{ run: AllocationRun; records_stored: number }>('/api/v1/allocations/run', {
-        json: {},
+        json: selectedPolicy ? { policy: selectedPolicy } : {},
       });
+      const policyLabel = response.run.policy ?? selectedPolicy;
       setRunMessage({
         tone: 'ok',
-        text: `Allocation run ${shortId(response.run.run_id, 12, 0)} stored ${response.records_stored} shares; conservation ratio ${fmtNumber(response.run.conservation_ratio, 4)}.`,
+        text: `Allocation run ${shortId(response.run.run_id, 12, 0)}${policyLabel ? ` (${policyLabel})` : ''} stored ${response.records_stored} shares; conservation ratio ${fmtNumber(response.run.conservation_ratio, 4)}.`,
       });
       detail.reload();
     } catch (error) {
@@ -393,6 +399,27 @@ export function TraceDetailPage({ traceId }: { traceId: string }) {
         side={
           <>
             <CopyButton value={data.trace_id} label="Copy trace id" />
+            <div className="field">
+              <label className="field-label" htmlFor="trace-allocation-policy">
+                Allocation policy
+              </label>
+              <select
+                id="trace-allocation-policy"
+                className="select"
+                value={selectedPolicy}
+                onChange={(event) => setPolicySelection({ traceId, policy: event.target.value })}
+                disabled={running || !registry}
+              >
+                {!registry && (
+                  <option value="">{policyRegistry.error ? 'Policies unavailable' : 'Loading policies…'}</option>
+                )}
+                {registry?.policies.map((policy) => (
+                  <option key={policy.id} value={policy.id} title={policy.description}>
+                    {policy.title} · {policy.id}
+                  </option>
+                ))}
+              </select>
+            </div>
             <button type="button" className="btn" onClick={() => void runAllocation()} disabled={running}>
               {running ? 'Running allocation…' : 'Run allocation policy'}
             </button>

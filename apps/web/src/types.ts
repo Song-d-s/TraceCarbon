@@ -495,3 +495,156 @@ export interface ImportResult {
   preview: ImportPreviewItem[];
   preview_truncated: boolean;
 }
+
+export interface PolicyParameter {
+  name: string;
+  value: unknown;
+  description: string;
+}
+
+export interface AllocationPolicyInfo {
+  id: string;
+  version: string;
+  title: string;
+  description: string;
+  basis: string;
+  default: boolean;
+  assumptions: string[];
+  limitations: string[];
+  parameters: PolicyParameter[];
+}
+
+export interface AllocationPoliciesResponse {
+  default: string;
+  policies: AllocationPolicyInfo[];
+}
+
+export interface AllocationPolicyProvenance {
+  policy: string;
+  policy_version: string | null;
+  policy_parameters: Record<string, unknown>;
+  basis: string | null;
+  registered: boolean;
+  title: string | null;
+  assumptions: string[];
+  limitations: string[];
+}
+
+export interface AllocationPolicyTotal {
+  policy: string;
+  policy_version: string | null;
+  policy_parameters: Record<string, unknown>;
+  basis: string | null;
+  allocated_joules: number;
+  allocated_kwh: number;
+  unattributed_joules: number;
+  unattributed_kwh: number;
+  matched_observation_joules: number;
+  conservation_ratio: number;
+  services: number;
+  spans: number;
+  allocations: number;
+  windows: number;
+  incomplete_windows: number;
+}
+
+export interface AllocationBreakdownWindow {
+  observation_id: string;
+  window_start: string;
+  window_end: string;
+  observation_source: string;
+  observation_evidence_class: EvidenceClass | null;
+  observation_energy_joules: number;
+  observation_allocated_joules_total: number;
+  unattributed_joules: number;
+  conservation_ratio: number;
+  fully_attributed: boolean;
+  allocated_joules: number;
+  allocated_kwh: number;
+  share_fraction_of_observation: number;
+  spans: number;
+  traces: number;
+  allocations: number;
+  run_ids: string[];
+  target_bases: string[];
+  quality_grades: string[];
+}
+
+export interface AllocationBreakdownService {
+  service_name: string;
+  policy: string;
+  policy_version: string | null;
+  policy_parameters: Record<string, unknown>;
+  basis: string | null;
+  evidence_class: string;
+  allocated_joules: number;
+  allocated_kwh: number;
+  spans: number;
+  traces: number;
+  allocations: number;
+  windows: AllocationBreakdownWindow[];
+  incomplete_windows: number;
+  assumptions: string[];
+  limitations: string[];
+}
+
+export interface AllocationBreakdownUnattributed {
+  observation_id: string;
+  service_name: string;
+  window_start: string;
+  window_end: string;
+  unattributed_joules: number;
+  unattributed_kwh: number;
+  observation_energy_joules: number;
+  observation_allocated_joules_total: number;
+  run_id: string | null;
+  policy: string;
+  policy_version: string | null;
+}
+
+export interface AllocationBreakdownUnallocated {
+  observation_id: string;
+  service_name: string;
+  source: string;
+  window_start: string;
+  window_end: string;
+  observation_evidence_class: EvidenceClass | null;
+  observation_energy_joules: number;
+  reason: string;
+}
+
+export interface AllocationByServiceResponse {
+  scope: {
+    start: string | null;
+    end: string | null;
+    service_name: string | null;
+    policy: string | null;
+  };
+  evidence_class: 'allocated';
+  note: string;
+  mixed_policies: boolean;
+  policies: AllocationPolicyProvenance[];
+  totals_by_policy: AllocationPolicyTotal[];
+  services: AllocationBreakdownService[];
+  unattributed: AllocationBreakdownUnattributed[];
+  unallocated_observations: AllocationBreakdownUnallocated[];
+}
+
+export interface KeplerFetchSummary {
+  adapter: string;
+  metric: string;
+  zone: string;
+  query_url: string;
+  promql: string;
+  query_start: string;
+  query_end: string;
+  query_step: string;
+  series: number;
+  samples: number;
+  skipped_non_finite: number;
+}
+
+export interface KeplerFetchResponse {
+  fetch: KeplerFetchSummary;
+  import: ImportResult;
+}

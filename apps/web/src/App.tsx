@@ -3,6 +3,7 @@ import { useApi, usePolling } from './hooks/useApi';
 import { hrefFor, useHashLocation } from './router';
 import type { HealthResponse, Overview } from './types';
 import { BrandMark, Icon } from './components/ui';
+import { TokenControl } from './components/TokenControl';
 import { classNames } from './format';
 import { OverviewPage } from './pages/Overview';
 import { ServicesPage } from './pages/Services';
@@ -131,6 +132,7 @@ export function App() {
     page = <OverviewPage overview={overview.data} loading={overview.loading && !overview.data} error={overview.error} onRetry={overview.reload} />;
   }
 
+  const authRequired = health.errorStatus === 401;
   const apiDown = health.error !== null;
 
   return (
@@ -200,9 +202,18 @@ export function App() {
           <div className="sidebar-foot-row">
             <span className="row" style={{ gap: 8 }}>
               <span className={classNames('pulse', apiDown ? 'is-down' : health.data ? '' : 'is-idle')} aria-hidden="true" />
-              <span>{apiDown ? 'API unreachable' : health.data ? `API v${health.data.api_version} · schema ${health.data.schema_version}` : 'Connecting…'}</span>
+              <span>
+                {authRequired
+                  ? 'API token required'
+                  : apiDown
+                    ? 'API unreachable'
+                    : health.data
+                      ? `API v${health.data.api_version} · schema ${health.data.schema_version}`
+                      : 'Connecting…'}
+              </span>
             </span>
           </div>
+          <TokenControl authRequired={authRequired} />
           <div className="sidebar-foot-row">
             <span>v{health.data?.version ?? '0.1.0'}</span>
             <span className="row" style={{ gap: 12 }}>

@@ -39,7 +39,7 @@ const CHAIN = [
     tone: 'is-allocated',
     num: 'Stage 04',
     name: 'Allocation',
-    text: 'concurrent-equal-share/v1 splits an observation window across the spans active in it. Energy is conserved; gaps stay unattributed.',
+    text: 'A versioned policy (for example concurrent-equal-share/v1 or cpu-time-weighted/v1) splits an observation window across eligible spans active in it. Energy is conserved; gaps stay unattributed.',
   },
   {
     tone: 'is-derived',
@@ -266,7 +266,11 @@ export function OverviewPage({
           <Panel
             title="Latest allocation run"
             eyebrow="Policy output"
-            description="How the most recent run of concurrent-equal-share/v1 distributed allocatable observations."
+            description={
+              run
+                ? `How the most recent run of ${run.policy} distributed allocatable observations.`
+                : 'How the most recent allocation policy run distributed allocatable observations.'
+            }
             accent
           >
             {!run || !overview.latest_allocation_totals ? (

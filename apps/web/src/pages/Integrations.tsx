@@ -1,7 +1,322 @@
-import type { AdaptersResponse, AdapterInfo } from '../types';
+import { useState, type FormEvent } from 'react';
+import { apiSend, errorMessage } from '../api';
+import type { AdaptersResponse, AdapterInfo, KeplerFetchResponse } from '../types';
 import { PageHead } from '../components/PageHead';
 import { Badge, CodeBlock, ErrorNotice, Icon, Loading, Notice, Panel } from '../components/ui';
+import { fmtNumber, formatDateTime, fromUtcInput } from '../format';
 import { useApi } from '../hooks/useApi';
+
+const KEPLER_DEFAULTS = {
+  url: '',
+  start: '',
+  end: '',
+  step: '15s',
+  metric: 'kepler_container_cpu_joules_total',
+  zone: 'package',
+  timeout_seconds: '10',
+  service: '',
+  host: '',
+  host_id: '',
+  container_id: '',
+  container_name: '',
+  pod: '',
+  namespace: '',
+  source_version: '',
+};
+
+type KeplerForm = typeof KEPLER_DEFAULTS;
+type KeplerIdentityKey =
+  | 'service'
+  | 'host'
+  | 'host_id'
+  | 'container_id'
+  | 'container_name'
+  | 'pod'
+  | 'namespace'
+  | 'source_version';
+
+const KEPLER_IDENTITY_FIELDS: Array<{ key: KeplerIdentityKey; label: string; placeholder: string }> = [
+  { key: 'service', label: 'Service name', placeholder: 'e.g. storefront' },
+  { key: 'host', label: 'Host name', placeholder: 'e.g. demo-host' },
+  { key: 'host_id', label: 'Host id', placeholder: 'e.g. host-01' },
+  { key: 'container_id', label: 'Container id', placeholder: 'e.g. ctr-storefront-01' },
+  { key: 'container_name', label: 'Container name', placeholder: 'e.g. storefront' },
+  { key: 'pod', label: 'Kubernetes pod name', placeholder: 'e.g. storefront-7d9c' },
+  { key: 'namespace', label: 'Kubernetes namespace', placeholder: 'e.g. shop' },
+  { key: 'source_version', label: 'Source version', placeholder: 'e.g. 0.10.2' },
+];
+
+function KeplerFetchPanel() {
+  const [form, setForm] = useState<KeplerForm>(KEPLER_DEFAULTS);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<KeplerFetchResponse | null>(null);
+
+  const set = (key: keyof KeplerForm, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const url = form.url.trim();
+    const start = fromUtcInput(form.start);
+    const end = fromUtcInput(form.end);
+    const step = form.step.trim();
+    const metric = form.metric.trim();
+    const zone = form.zone.trim();
+    const timeout = Number(form.timeout_seconds);
+    if (!url) {
+      setError('Enter the Prometheus-compatible base URL to query.');
+      return;
+    }
+    if (!start || !end) {
+      setError('Enter both a query start and a query end.');
+      return;
+    }
+    if (new Date(end).getTime() <= new Date(start).getTime()) {
+      setError('The query end must be later than the query start.');
+      return;
+    }
+    if (!step) {
+      setError('Enter a query step such as 15s or 1m.');
+      return;
+    }
+    if (!metric) {
+      setError('Enter the Kepler Prometheus metric to query.');
+      return;
+    }
+    if (!zone) {
+      setError('Enter the Kepler zone label to select.');
+      return;
+    }
+    if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 60) {
+      setError('Timeout must be greater than 0 and at most 60 seconds.');
+      return;
+    }
+    const payload: Record<string, unknown> = {
+      url,
+      start,
+      end,
+      step,
+      metric,
+      zone,
+      timeout_seconds: timeout,
+    };
+    for (const field of KEPLER_IDENTITY_FIELDS) {
+      const value = form[field.key].trim();
+      if (value) payload[field.key] = value;
+    }
+    setSubmitting(true);
+    setError(null);
+    setResult(null);
+    try {
+      const response = await apiSend<KeplerFetchResponse>('/api/v1/fetch/kepler', { json: payload });
+      setResult(response);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Panel
+      title="Fetch a Kepler snapshot"
+      eyebrow="Explicit one-shot Prometheus query"
+      description="The only TraceCarbon feature that calls the network. It sends one bounded PromQL range query to the Prometheus-compatible URL you name, turns the returned counters into timestamped observations, and stores them with query provenance. Nothing is polled in the background."
+    >
+      <form className="stack" onSubmit={onSubmit} noValidate aria-label="Fetch Kepler snapshot">
+        <div className="form-grid">
+          <div className="field span-2">
+            <label className="field-label" htmlFor="kepler-url">
+              Prometheus-compatible base URL <span className="opt">required</span>
+            </label>
+            <input
+              id="kepler-url"
+              className="input is-mono"
+              type="url"
+              inputMode="url"
+              maxLength={2048}
+              placeholder="http://127.0.0.1:9090"
+              value={form.url}
+              onChange={(event) => set('url', event.target.value)}
+            />
+            <p className="field-hint">
+              http or https only; embedded credentials are rejected. The query goes to{' '}
+              <span className="mono">/api/v1/query_range</span> on that origin.
+            </p>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="kepler-start">
+              Query start <span className="opt">UTC · required</span>
+            </label>
+            <input
+              id="kepler-start"
+              className="input"
+              type="datetime-local"
+              value={form.start}
+              onChange={(event) => set('start', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="kepler-end">
+              Query end <span className="opt">UTC · required</span>
+            </label>
+            <input
+              id="kepler-end"
+              className="input"
+              type="datetime-local"
+              value={form.end}
+              onChange={(event) => set('end', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="kepler-step">
+              Step <span className="opt">required</span>
+            </label>
+            <input
+              id="kepler-step"
+              className="input is-mono"
+              type="text"
+              maxLength={32}
+              placeholder="15s"
+              value={form.step}
+              onChange={(event) => set('step', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="kepler-timeout">
+              Timeout <span className="opt">seconds · max 60</span>
+            </label>
+            <input
+              id="kepler-timeout"
+              className="input"
+              type="number"
+              min={0.1}
+              max={60}
+              step="any"
+              value={form.timeout_seconds}
+              onChange={(event) => set('timeout_seconds', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="kepler-zone">
+              Kepler zone label <span className="opt">required</span>
+            </label>
+            <input
+              id="kepler-zone"
+              className="input is-mono"
+              type="text"
+              maxLength={256}
+              value={form.zone}
+              onChange={(event) => set('zone', event.target.value)}
+            />
+          </div>
+          <div className="field span-2">
+            <label className="field-label" htmlFor="kepler-metric">
+              Metric <span className="opt">required</span>
+            </label>
+            <input
+              id="kepler-metric"
+              className="input is-mono"
+              type="text"
+              maxLength={256}
+              value={form.metric}
+              onChange={(event) => set('metric', event.target.value)}
+            />
+          </div>
+        </div>
+
+        <details className="breakdown-details">
+          <summary>Target identity for the imported observations (optional)</summary>
+          <p className="field-hint" style={{ marginTop: 8 }}>
+            Match the identity to your spans so correlation can join them: container id beats pod name, pod name beats
+            host, and host beats service name. Without any label the observations are stored with only the Kepler metric
+            as target.
+          </p>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            {KEPLER_IDENTITY_FIELDS.map((field) => (
+              <div className="field" key={field.key}>
+                <label className="field-label" htmlFor={`kepler-${field.key}`}>
+                  {field.label}
+                </label>
+                <input
+                  id={`kepler-${field.key}`}
+                  className="input"
+                  type="text"
+                  placeholder={field.placeholder}
+                  value={form[field.key]}
+                  onChange={(event) => set(field.key, event.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+        </details>
+
+        <div className="row">
+          <button type="submit" className="btn is-primary" disabled={submitting}>
+            {submitting ? 'Querying Prometheus…' : 'Fetch and import snapshot'}
+          </button>
+          <span className="field-hint" style={{ margin: 0 }}>
+            Identity and evidence class come from the Kepler adapter; results are labelled measured only where the
+            adapter can justify it, and never upgraded by TraceCarbon.
+          </span>
+        </div>
+
+        {error && (
+          <Notice tone="danger" tag="Fetch failed">
+            {error}
+          </Notice>
+        )}
+
+        {result && (
+          <div className="stack" aria-label="Kepler fetch result">
+            <Notice tone="ok" tag="Fetched">
+              Imported {fmtNumber(result.import.inserted)} observation{result.import.inserted === 1 ? '' : 's'} from{' '}
+              {fmtNumber(result.fetch.series)} series; {fmtNumber(result.import.duplicates_skipped)} duplicates skipped.
+            </Notice>
+            <div className="table-wrap" tabIndex={0} role="group" aria-label="Kepler fetch summary">
+              <table className="table is-compact">
+                <caption className="sr-only">Kepler fetch summary</caption>
+                <tbody>
+                  <tr>
+                    <th scope="row">Query URL</th>
+                    <td className="mono" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{result.fetch.query_url}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">PromQL</th>
+                    <td className="mono" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{result.fetch.promql}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Query window</th>
+                    <td className="num">
+                      {formatDateTime(result.fetch.query_start, true)} → {formatDateTime(result.fetch.query_end, true)} · step{' '}
+                      <span className="mono">{result.fetch.query_step}</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Samples</th>
+                    <td className="num">
+                      {fmtNumber(result.fetch.series)} series · {fmtNumber(result.fetch.samples)} samples ·{' '}
+                      {fmtNumber(result.fetch.skipped_non_finite)} non-finite skipped
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Import</th>
+                    <td>
+                      inserted {fmtNumber(result.import.inserted)} · duplicates skipped{' '}
+                      {fmtNumber(result.import.duplicates_skipped)} · parsed {fmtNumber(result.import.total_parsed)} ·{' '}
+                      {result.import.evidence_classes.length > 0 ? result.import.evidence_classes.join(', ') : 'no evidence class'}
+                      {result.import.synthetic ? ' · synthetic' : ''}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </form>
+    </Panel>
+  );
+}
 
 function AdapterCard({ adapter }: { adapter: AdapterInfo }) {
   const planned = adapter.status !== 'available';
@@ -90,7 +405,7 @@ export function IntegrationsPage() {
       <PageHead
         eyebrow="Ledger 06 · Integrations"
         title="Bring your own evidence."
-        lede="TraceCarbon integrates with the OpenTelemetry Collector and existing energy tools instead of replacing them. Adapters are pure parsers from exported text to validated observations; they never call the network, never claim a class they cannot justify, and never hide a limitation."
+        lede="TraceCarbon integrates with the OpenTelemetry Collector and existing energy tools instead of replacing them. Import adapters are pure parsers from exported text to validated observations. The only network-calling feature is the explicit, operator-triggered Kepler snapshot fetch below — nothing polls in the background."
         side={
           <>
             <a className="btn" href="/openapi.json" target="_blank" rel="noreferrer">
@@ -105,9 +420,11 @@ export function IntegrationsPage() {
 
       <div className="stack">
         <Notice tone="info" tag="Read this first">
-          Every adapter below reads a <strong>file or snapshot you already exported</strong>. TraceCarbon ships no daemon
-          that reads hardware, no grid-intensity client, no embodied-emissions factor database and no analytics. If a
-          source is not listed as available, it is not implemented — planned entries exist so gaps are visible.
+          Every import adapter below reads a <strong>file or snapshot you already exported</strong>. TraceCarbon ships no
+          daemon that reads hardware, no grid-intensity client, no embodied-emissions factor database and no analytics.
+          The Kepler fetch form sends one HTTP query to a Prometheus-compatible endpoint you name and stores only what
+          the response contains. If a source is not listed as available, it is not implemented — planned entries exist
+          so gaps are visible.
         </Notice>
 
         <section aria-labelledby="adapters-heading">
@@ -152,6 +469,8 @@ export function IntegrationsPage() {
             </div>
           )}
         </section>
+
+        <KeplerFetchPanel />
 
         <div className="grid grid-2">
           <Panel
@@ -235,10 +554,11 @@ export function IntegrationsPage() {
 
         <Notice tone="warn" tag="Not built in">
           There is no CodeCarbon, PowerJoular, Kepler, Scaphandre, Green Metrics Tool or Spanergy runtime dependency
-          here — only format import from files or snapshots those tools produce. Green Metrics Tool and Spanergy
-          adapters are planned, not implemented. No adapter authenticates to a cloud provider or reads live hardware
-          counters; Scaphandre imports need timestamped Prometheus-stored samples because its own /metrics endpoint
-          emits no timestamps.
+          here — only format import from files or snapshots those tools produce, plus the explicit Kepler query above.
+          Green Metrics Tool and Spanergy adapters are planned, not implemented. No adapter authenticates to a cloud
+          provider or reads live hardware counters; Scaphandre imports need timestamped Prometheus-stored samples
+          because its own /metrics endpoint emits no timestamps, and Kepler fetching requires a Prometheus server that
+          already scrapes Kepler.
         </Notice>
       </div>
     </>

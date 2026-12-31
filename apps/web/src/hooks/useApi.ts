@@ -1,27 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiGet, errorMessage } from '../api';
+import { ApiError, apiGet, errorMessage } from '../api';
+import { useAuthToken } from '../auth';
 
 export interface ApiState<T> {
   data: T | null;
   loading: boolean;
   error: string | null;
+  errorStatus: number | null;
   reload: () => void;
 }
 
 interface Result<T> {
   path: string | null;
+  token: string;
   data: T | null;
   error: string | null;
+  errorStatus: number | null;
 }
 
 /**
- * GET a JSON resource, aborting stale requests when the path changes.
+ * GET a JSON resource, aborting stale requests when the path or API token changes.
  *
  * State is only written from async callbacks; whether a request is still in flight is derived
- * from the last settled path, so a new path never shows the previous path's payload.
+ * from the last settled path/token, so a change never shows the previous response's payload.
  */
 export function useApi<T>(path: string | null): ApiState<T> {
-  const [result, setResult] = useState<Result<T>>({ path: null, data: null, error: null });
+  const token = useAuthToken();
+  const [result, setResult] = useState<Result<T>>({
+    path: null,
+    token: '',
+    data: null,
+    error: null,
+    errorStatus: null,
+  });
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
@@ -30,27 +41,30 @@ export function useApi<T>(path: string | null): ApiState<T> {
     apiGet<T>(path, controller.signal)
       .then((payload) => {
         if (!controller.signal.aborted) {
-          setResult({ path, data: payload, error: null });
+          setResult({ path, token, data: payload, error: null, errorStatus: null });
         }
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setResult((prev) => ({
           path,
-          data: prev.path === path ? prev.data : null,
+          token,
+          data: prev.path === path && prev.token === token ? prev.data : null,
           error: errorMessage(err),
+          errorStatus: err instanceof ApiError ? err.status : null,
         }));
       });
     return () => controller.abort();
-  }, [path, nonce]);
+  }, [path, token, nonce]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
-  const isCurrent = path !== null && result.path === path;
+  const isCurrent = path !== null && result.path === path && result.token === token;
   return {
     data: isCurrent ? result.data : null,
     loading: path !== null && !isCurrent,
     error: isCurrent ? result.error : null,
+    errorStatus: isCurrent ? result.errorStatus : null,
     reload,
   };
 }
