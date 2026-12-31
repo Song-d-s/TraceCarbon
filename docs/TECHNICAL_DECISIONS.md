@@ -236,12 +236,14 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   unattributed energy from the current-state table rather than history; list allocatable
   observations with neither current shares nor a current slice under
   `unallocated_observations`. Filters: `service`, `policy`, and `start`/`end` selecting
-  overlapping observation windows while reporting each window's full bounds.
+  overlapping observation windows while reporting each window's full bounds. The Services
+  page renders this endpoint directly (per-policy totals never combined, mixed-policy
+  notice, full window bounds, unattributed and unallocated tables).
 * **Consequences:** Summaries reflect the current stored state and cannot double count
   across policies or observation windows. Unattributed energy stays at the observation
   level with the target's service label only as a grouping hint. Historical policy results
   remain available through append-only runs. The endpoint is read-only and computes no
-  carbon or SCI; the React UI does not consume it yet. Migration v2 is additive and safe
+  carbon or SCI. Migration v2 is additive and safe
   for existing databases (`schema_version` 1 → 2).
 
 ## ADR-017: Optional shared bearer token, disabled by default
@@ -268,7 +270,56 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
 * **Consequences:** A shared deployment can be gated without changing the local default or
   storing accounts. The model has no per-user identity, roles/scopes, expiry, revocation,
   rate limiting or audit trail, and one token grants full read/write/fetch access. The
-  bundled React UI has no token prompt, so enabling auth with the UI requires a proxy that
-  injects the header or a separate static deployment; TLS and any per-user access remain
-  the reverse proxy's job. Config changes require a restart, which is also the rotation
-  mechanism.
+  bundled React UI asks for the token in its sidebar, keeps it in memory mirrored to
+  `sessionStorage` for that tab only, sends it as a bearer header on its API calls, and
+  shows an authentication prompt on `401`; it is still a single shared secret readable by
+  any script in that page, so TLS and any per-user access remain the reverse proxy's job.
+  Config changes require a restart, which is also the rotation mechanism.
+
+## ADR-018: Deterministic current-state CSV exports and age-based retention are separate operator surfaces
+
+* **Status:** Accepted (v0.2).
+* **Context:** Operators need data out of the ledger for spreadsheets/audit and a supported
+  way to age data out for privacy and disk limits, without turning exports into a flattened
+  "measurements" table or exposing a destructive delete route on an API that is
+  unauthenticated by default.
+* **Decision:** Add `tracecarbon.export` with fixed column tuples (`OBSERVATION_COLUMNS`,
+  `ALLOCATION_COLUMNS`, `UNATTRIBUTED_COLUMNS`) and three separate CSV kinds exposed as
+  `tracecarbon export {observations,allocations,unattributed}` and
+  `GET /api/v1/export/{kind}`. Exports are read-only, current-state, deterministically
+  ordered, UTF-8 without BOM, LF-terminated, minimally quoted, with `repr` floats, compact
+  sorted JSON cells and UTC ISO datetimes. Window filters select overlapping observations
+  but report each observation's full stored window; unattributed energy is exported only as
+  its own observation-level table, never folded into a service total. Add
+  `tracecarbon.retention` (`parse_duration`, `cutoff_from_now`, `DURATION_HELP`) and
+  `Database.prune(cutoff, dry_run, vacuum)` exposed only as `tracecarbon prune --older-than
+  DURATION [--now] [--dry-run] [--vacuum]`. Prune deletes rows strictly older than the
+  cutoff in one transaction in child-before-parent order: allocations and unattributed
+  slices whose observation is old or missing, observations, spans, allocation runs and SCI
+  reports; dry-run counts use the identical predicates; `VACUUM` runs only after commit.
+* **Consequences:** Exports are stable to diff and never merge raw observations, derived
+  shares, unattributed energy or SCI results into one unlabelled table; they reflect only
+  the current shares, so historical runs are not exported per policy. Prune is explicit,
+  irreversible, CLI-only, and does not guarantee physical erasure without `--vacuum`, file
+  hygiene and backup handling; there is no automatic schedule or per-trace delete API.
+  Schema is unchanged by both features.
+
+## ADR-019: Bundled UI token is a per-tab browser credential with in-page visibility
+
+* **Status:** Accepted (v0.2).
+* **Context:** With optional API auth, the served React UI needs a way to authenticate
+  without a reverse proxy, while the token must not leak into URLs, logs, rendered text or
+  error messages.
+* **Decision:** `apps/web/src/auth.ts` holds the token in module memory mirrored to
+  `sessionStorage` (`tracecarbon.api_token`), subscribes with `useSyncExternalStore`, and
+  exposes `getAuthToken`/`setAuthToken`/`useAuthToken`. `api.ts` attaches
+  `Authorization: Bearer <token>` only when a token is set and maps any `401` to a single
+  user-facing authentication-required message. `useApi` keys its settled result on
+  `(path, token)` so saving or forgetting a token aborts stale requests and refetches.
+  `TokenControl` in the sidebar validates the 16-character minimum client-side and offers
+  Save/Forget; the stored token is never rendered (the password input is cleared on save).
+* **Consequences:** Reloads keep working for the tab and closing the tab clears the token;
+  `localStorage` is avoided so the credential does not persist across browser sessions.
+  Because the token is in the page's memory, same-page scripts could read it, so CSP still
+  matters and this does not replace TLS or per-user identity. Users who share a browser
+  profile should use **Forget** when done.

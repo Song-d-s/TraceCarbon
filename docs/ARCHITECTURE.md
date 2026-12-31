@@ -138,6 +138,9 @@ the variable unset or empty nothing changes. See [SECURITY.md](SECURITY.md).
 | GET | `/api/v1/sci/reports` | Paginated stored reports |
 | GET | `/api/v1/sci/reports/{report_id}` | One report with steps, warnings, hash and disclaimer |
 | GET | `/api/v1/sci/reports/{report_id}/export` | `?format=markdown` or `?format=json` attachment |
+| GET | `/api/v1/export/observations` | Deterministic current-state CSV (`text/csv` attachment) of stored observations (filters: `start`, `end`, `source`, `service`, `measurement_type`, `evidence_class`; unknown policy/enum or inverted window `422`) |
+| GET | `/api/v1/export/allocations` | Deterministic CSV of current allocation shares joined to their observation (filters: `start`, `end`, `source`, `service`, `policy`; never summed) |
+| GET | `/api/v1/export/unattributed` | Deterministic CSV of current observation-level unattributed slices (same filters; `service` matches the observation-label text) |
 | POST | `/api/v1/import` | Multipart measurement snapshot import with identity fields |
 | POST | `/api/v1/fetch/kepler` | Query a Prometheus-compatible `/api/v1/query_range` for a Kepler counter and import the rendered snapshot; returns `{"fetch": ..., "import": ...}` (`422` bad request or parser refusal, `502` upstream failure) |
 | POST | `/v1/traces` | OTLP/HTTP trace receiver (protobuf or JSON; optional gzip `Content-Encoding`, bounded by `TRACECARBON_MAX_OTLP_BYTES`) |
@@ -175,7 +178,16 @@ hosting works without server rewrites):
 | `#/traces` | Trace list + detail | For this request, which spans are covered and by what? |
 | `#/measurements` | Measurement explorer | What was actually reported, by which source, and how reliable is it? |
 | `#/sci` | SCI workspace | What SCI draft follows from explicit, sourced inputs? |
-| `#/integrations` | Integrations | How do I send traces and import measurements? |
+| `#/integrations` | Integrations | How do I send traces and import measurements, and how do I fetch a Kepler snapshot? |
+
+The Services page also renders the read-only allocation breakdown
+(`GET /api/v1/allocations/by-service`) with per-policy totals, mixed-policy warning,
+per-service/per-window rows, unattributed slices and unallocated observations. The trace
+detail page has an allocation-policy selector fed by `GET /api/v1/allocation-policies` and
+posts the chosen `policy` to `/api/v1/allocations/run`. The Integrations page has the
+explicit Kepler fetch form. A sidebar **API token** control (shown on all routes) holds an
+optional bearer token in memory and `sessionStorage` for that tab and makes API calls
+refetch when it changes; a `401` shows an authentication prompt instead of data.
 
 ### Interface identity
 
@@ -197,8 +209,9 @@ obtained. The synthetic-data banner is persistent and cannot be dismissed.
   [PROJECT_STATUS.md](PROJECT_STATUS.md) for what was executed.
 * **Reverse proxy:** required for TLS and per-user authentication if not bound to
   localhost. The built-in optional shared bearer token (`TRACECARBON_API_TOKEN`) covers
-  `/api/*` and `/v1/*` and is forwarded by the Compose Collector, feeder and health checks,
-  but it is not a substitute for TLS, user accounts or an audit log.
+  `/api/*` and `/v1/*` and is forwarded by the Compose Collector, feeder and health checks;
+  the bundled UI can supply it through the sidebar token control. It is still a shared
+  secret, not a substitute for TLS, user accounts or an audit log.
 
 ## What is deliberately not in the architecture
 

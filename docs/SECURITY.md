@@ -54,11 +54,20 @@ route. Generate random tokens with
 `python -c "import secrets; print(secrets.token_urlsafe(32))"`, keep them out of source
 control and logs, and send them only over TLS (terminate TLS at a reverse proxy;
 TraceCarbon itself has none). To rotate, generate a new token, update all clients (feeder,
-Collector, proxy, scripts) and restart the server; there is no overlap window. Because the
-bundled React UI has no token prompt, enabling the token while serving the UI causes the
-browser's API calls to receive `401`; either use a proxy that injects the bearer header for
-trusted users, or keep the default unauthenticated mode for local single-operator use. Do
-not put the token in a URL or query string.
+Collector, proxy, scripts, browser tabs) and restart the server; there is no overlap
+window.
+
+**Bundled UI token handling.** The served React UI has an **API token** control in the
+sidebar (all routes). The entered token is held in module memory and mirrored to
+`sessionStorage` under `tracecarbon.api_token` for that tab only, so a reload keeps
+working and closing the tab clears it; **Forget** clears both. It is never rendered,
+logged, put in a URL or included in error text. `apiGet`/`apiSend` attach
+`Authorization: Bearer <token>` only when a token is stored, and a `401` shows
+"Authentication required" instead of data. Saving or clearing the token makes mounted
+data hooks refetch. Because the token lives in the same page process, any script running
+in the page (or a malicious browser extension) could read it; the strict CSP limits
+injected scripts, but the token is not isolated from the page. Do not put the token in a
+URL or query string.
 
 ## Attribute redaction
 
@@ -138,7 +147,8 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
 
 * Authentication is off by default and, when enabled, is only one shared bearer token: no
   per-user accounts, authorisation/roles, multi-tenancy, expiry, revocation or audit log of
-  who read what. The static UI and `/docs` have no token prompt or login.
+  who read what. `/docs` has no login, and the bundled UI token control stores the shared
+  token in `sessionStorage` where same-page scripts could read it.
 * No TLS.
 * SQLite file is not encrypted at rest.
 * No rate limiting (the API is intended for local/trusted-network use).
@@ -154,35 +164,77 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
 
 ## Data retention and deletion
 
-TraceCarbon v0.1.0 has **no automatic retention limit, pruning job or delete endpoint**.
-Every accepted span, imported observation, allocation run and SCI report stays in the
-SQLite database until the operator removes it. There is no "delete one trace" API.
+There is **no automatic retention limit and no delete endpoint**. Data stays in the SQLite
+database until the operator runs the CLI pruning tool or removes the database. There is no
+"delete one trace" API, and the web UI exposes no deletion control.
 
-What the operator can do, in order of preference:
+**Age-based pruning: `tracecarbon prune`.**
+
+```powershell
+tracecarbon prune --db data/tracecarbon.db --older-than 30d --dry-run
+tracecarbon prune --db data/tracecarbon.db --older-than 30d
+tracecarbon prune --db data/tracecarbon.db --older-than 12h --now 2026-12-30T00:00:00Z --vacuum
+```
+
+* `--older-than DURATION` is required: one positive integer and unit — `s`, `m`, `h`, `d`
+  or `w` (for example `90s`, `45m`, `12h`, `30d`, `2w`). Compound or fractional values such
+  as `1d2h` or `1.5h` are rejected (`error:` on stderr, exit `2`).
+* The cutoff is `now - duration` (naive or offset-aware `--now` is normalised to UTC;
+  default is the current UTC time). Rows are deleted only when **strictly older** than the
+  cutoff: a row exactly at the cutoff is kept. The summary prints `cutoff`, `older_than`,
+  `now`, `dry_run`, `vacuumed`, per-table `counts` and `total_rows`.
+* Per-table age predicates (schema in [DATA_MODEL.md](DATA_MODEL.md)):
+  * `allocations` and `allocation_unattributed`: the parent observation's `period_end <
+    cutoff` — and also any orphan row whose observation no longer exists. These are deleted
+    before `observations`.
+  * `observations`: `period_end < cutoff`.
+  * `spans`: `end_time < cutoff`.
+  * `allocation_runs`: `window_end < cutoff` (append-only run history is aged separately
+    from current shares).
+  * `sci_reports`: `created_at < cutoff`. SCI reports are stored snapshots of declared
+    inputs and are not recomputed.
+* All deletes run in one SQLite transaction; a failure rolls the whole prune back. A
+  non-dry-run prints a note to stderr that rows were removed, the file is not shrunk unless
+  `--vacuum` is passed, and secure-delete/backups/volume copies are outside its control.
+  `--dry-run` computes the identical predicates and per-table counts read-only, so its
+  counts match what the real run deletes.
+* `--vacuum` runs SQLite `VACUUM` after the delete transaction commits to rebuild the file.
+  Without it, freed pages remain in the file and may still contain deleted bytes.
+* `prune` is deliberately CLI-only and is not exposed over HTTP (an unauthenticated network
+  delete route would be too easy to misuse). Stop `tracecarbon serve` and other writers
+  before a large prune; SQLite's busy timeout/WAL still protects concurrent readers, but
+  `VACUUM` needs exclusive access and can fail while the server holds a connection. Run it
+  on a schedule from the host's task scheduler/cron, not from the API.
+
+**Full deletion and backups.**
 
 1. **Start clean.** Use a dedicated database file per environment (`--db` /
-   `TRACECARBON_DB`), and treat it as the unit of retention. To discard all data, stop the
+   `TRACECARBON_DB`) and treat it as the unit of retention. To discard all data, stop the
    server and delete the database file plus its WAL/SHM sidecars (`tracecarbon.db`,
    `tracecarbon.db-wal`, `tracecarbon.db-shm`). Re-running `tracecarbon serve` recreates an
    empty schema; `tracecarbon demo seed` repopulates synthetic demo data.
-2. **Delete selectively with SQLite tools** while the server is stopped (schema in
-   [DATA_MODEL.md](DATA_MODEL.md)). Example: remove spans older than a date —
-   `sqlite3 data/tracecarbon.db "DELETE FROM spans WHERE start_time < '2026-01-01T00:00:00';"`,
-   then `VACUUM;` if the freed space must be returned to disk. Deleted rows are not
-   recovered; derived values (correlation, allocations, SCI reports) are recomputed or
-   remain as previously recorded snapshots.
+2. **Selective SQLite edits** remain possible while the server is stopped if a retention
+   policy needs a different rule than age (for example delete one trace id or redact a
+   value); schema and tables are in [DATA_MODEL.md](DATA_MODEL.md). Delete derived rows
+   (allocations, unattributed slices, runs, reports) you no longer want alongside the
+   source rows unless you accept previously computed snapshots remaining.
 3. **Back up** by copying the stopped database file (or use `sqlite3 ... ".backup"`).
 
 Notes:
 
-* SQLite `DELETE` does not overwrite freed pages; use `PRAGMA secure_delete = ON` or
-  `VACUUM` on a copy if physical removal matters for sensitive data.
-* Backups, copies and Docker volumes inherit the same data and the same obligations
-  under GDPR/CCPA or internal policy.
+* SQLite `DELETE` (including `prune`) does not overwrite freed pages. `PRAGMA
+  secure_delete` is off by default; `--vacuum` rebuilds a compact file but is not a
+  guarantee against forensic recovery on flash/SSD or copy-on-write filesystems. For
+  physical removal of sensitive data, delete the database (and snapshots/backups) entirely
+  or enable `PRAGMA secure_delete = ON` / full-disk encryption outside TraceCarbon.
+* Backups, copies, WAL/SHM sidecars and Docker volumes inherit the same data and the same
+  obligations under GDPR/CCPA or internal policy. A prune does not touch earlier backups.
 * Retroactive redaction of already-stored rows is a manual `UPDATE`/re-import on your
-  side; the startup redaction settings only apply to newly ingested data.
-* Container users: the Compose stack mounts a named volume; delete the volume (for example
-  `docker compose down -v`) to remove all stored data.
+  side; the startup redaction settings only apply to newly ingested data, and `prune`
+  removes rows by age, not by content.
+* Container users: the Compose stack mounts a named volume; run `tracecarbon prune` inside
+  the container against the same volume or with `docker compose exec`/`run`, and delete the
+  volume (for example `docker compose down -v`) to remove all stored data.
 
 ## Measurement agents: permissions and least privilege
 

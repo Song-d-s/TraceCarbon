@@ -20,8 +20,9 @@ Useful flags: `--now 2026-03-01T12:00:00Z --windows 3 --window-minutes 2 --seed 
 a deterministic dataset.
 
 Optional authentication: to require a bearer token on `/api/*` and `/v1/*`, set it before
-`serve` and send it with API calls (the UI has no token prompt, so use a proxy or keep the
-default local mode for the UI):
+`serve` and send it with API calls. In the web UI, paste the same token into the sidebar
+**API token** control (kept in memory and `sessionStorage` for that tab only); other
+clients must send the header themselves:
 
 ```powershell
 $env:TRACECARBON_API_TOKEN = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -285,6 +286,63 @@ curl.exe -s "http://127.0.0.1:8420/api/v1/measurements/<observation_id>"
 On a measurement detail, `coverage` reports missing intervals only between stored windows
 of the same source, type and exact target, and `correlation` lists traces that currently
 match under the correlation rules (both are computed on demand, not stored evidence).
+
+### CSV exports and retention
+
+```powershell
+# CSV goes to stdout when --out is omitted or "-"; with --out FILE a JSON summary is printed
+.\.venv\Scripts\tracecarbon.exe export observations --db data/examples.db --out observations.csv
+.\.venv\Scripts\tracecarbon.exe export allocations --db data/examples.db `
+  --policy concurrent-equal-share/v1 --out allocations.csv
+.\.venv\Scripts\tracecarbon.exe export unattributed --db data/examples.db --out unattributed.csv
+.\.venv\Scripts\tracecarbon.exe export observations --db data/examples.db `
+  --source synthetic.fixture --start 2026-03-01T12:00:00Z --end 2026-03-01T12:10:00Z
+
+# API equivalents (text/csv attachments; optional bearer token header when auth is on)
+curl.exe -s -o observations.csv "http://127.0.0.1:8420/api/v1/export/observations"
+curl.exe -s -o allocations.csv "http://127.0.0.1:8420/api/v1/export/allocations?policy=concurrent-equal-share/v1"
+curl.exe -s -o unattributed.csv "http://127.0.0.1:8420/api/v1/export/unattributed"
+```
+
+The three kinds are deliberately separate. Observations carry the reported value/unit and
+provenance; allocations carry current shares with policy provenance and the observation
+they came from; unattributed rows carry energy that no span received, tied to the
+observation window. Columns are fixed (see [DATA_MODEL.md](DATA_MODEL.md)), output is UTF-8
+without BOM with LF endings, and rows are deterministically ordered. Window filters select
+overlapping observations but export their full stored bounds. Unknown policy/enum values,
+inverted windows and malformed dates exit `2` with `error:` on stderr (API `422`).
+
+```powershell
+# Dry-run first: identical predicates and counts, nothing deleted
+.\.venv\Scripts\tracecarbon.exe prune --db data/examples.db --older-than 30d --dry-run
+# Delete rows strictly older than 30 days and rebuild the file
+.\.venv\Scripts\tracecarbon.exe prune --db data/examples.db --older-than 30d --vacuum
+```
+
+`prune` prints JSON counts per table; rows exactly at the cutoff are kept. See
+[SECURITY.md](SECURITY.md) for what is deleted, what remains in backups/WAL/volume copies
+and why `--vacuum` is not a forensic guarantee.
+
+### Web UI walkthrough for the v0.2 additions
+
+* **Trace detail (`#/traces/<id>`)**: choose a policy in the **Allocation policy** select
+  (loaded from `GET /api/v1/allocation-policies`) and click **Run allocation policy**. The
+  request body carries `{"policy": "<id>"}` and the notice reports the run id, policy,
+  stored shares and conservation ratio.
+* **Services (`#/services`)**: the **Allocation by service and window** panel queries
+  `GET /api/v1/allocations/by-service`. A mixed-policy notice appears when current shares
+  come from more than one policy; policy totals are shown in separate rows and never added
+  together; service rows list each observation window with full UTC bounds, allocated and
+  unattributed energy, coverage and run ids; unattributed and unallocated observation
+  tables follow. Filters accept UTC window start/end, service and policy; inverted windows
+  are rejected before calling the API.
+* **Integrations (`#/integrations`)**: **Fetch a Kepler snapshot** sends one bounded query
+  to the Prometheus-compatible base URL and shows the query URL, PromQL, window, sample
+  counts and import result (or a `422`/`502` error).
+* **Sidebar API token**: when the server runs with `TRACECARBON_API_TOKEN`, paste the token
+  into the sidebar control and save. It is kept in memory and `sessionStorage` for that tab,
+  sent as `Authorization: Bearer`, and a `401` shows an authentication prompt. **Forget**
+  clears it. The token is never displayed after saving.
 
 ## 5. SCI calculations
 

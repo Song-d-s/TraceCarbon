@@ -206,6 +206,41 @@ clearly separate from stored evidence and change when new spans or observations 
 The underlying tables (`observations`, `allocations`, `sci_reports`, …) never contain
 these projections.
 
+## CSV exports (read-only, current state)
+
+Three separate export kinds keep evidence categories distinct — they are never merged
+into one unlabelled table:
+
+| Kind | Source | CLI / API | Fixed columns |
+|---|---|---|---|
+| `observations` (`OBSERVATION_COLUMNS`) | `observations` | `tracecarbon export observations` · `GET /api/v1/export/observations` | `observation_id`, `schema_version`, `source`, `source_version`, `adapter`, `measurement_type`, `value`, `unit`, `normalized_value`, `normalized_unit`, `period_start`, `period_end`, `window_duration_seconds`, `sampled_at`, `direct_measurement`, `method`, `evidence_class`, `collection_method`, `quality_grade`, `quality_warnings`, `quality_limitations`, `target_label`, `service_name`, `service_namespace`, `service_instance_id`, `deployment_environment`, `host_name`, `host_id`, `container_id`, `container_name`, `k8s_pod_name`, `k8s_namespace`, `k8s_node_name`, `k8s_container_name`, `k8s_deployment_name`, `process_pid`, `process_owner`, `cloud_provider`, `cloud_region`, `cloud_platform`, `hardware`, `raw_source_file`, `raw_row`, `raw_imported_from`, `raw_extra`, `created_at` |
+| `allocations` (`ALLOCATION_COLUMNS`) | `allocations` joined to its observation | `tracecarbon export allocations` · `GET /api/v1/export/allocations` | `allocation_id`, `schema_version`, `run_id`, `policy`, `policy_version`, `policy_parameters`, `observation_ids`, `observation_source`, `observation_period_start`, `observation_period_end`, `observation_measurement_type`, `observation_value`, `observation_unit`, `observation_normalized_value`, `observation_normalized_unit`, `observation_evidence_class`, `trace_id`, `span_id`, `service_name`, `target_basis`, `allocated_joules`, `allocated_unit`, `allocated_kwh`, `evidence_class`, `basis`, `inputs`, `quality_grade`, `quality_warnings`, `quality_limitations`, `assumptions`, `limitations`, `engine_version`, `computed_at` |
+| `unattributed` (`UNATTRIBUTED_COLUMNS`) | `allocation_unattributed` joined to its observation | `tracecarbon export unattributed` · `GET /api/v1/export/unattributed` | `observation_id`, `window_start`, `window_end`, `service_name` (observation target label only), `policy`, `policy_version`, `run_id`, `unattributed_joules`, `unattributed_kwh`, `observation_source`, `observation_measurement_type`, `observation_evidence_class` |
+
+Serialization rules: UTF-8 without BOM, `\n` line endings, minimal CSV quoting, floats as
+Python `repr`, booleans as `true`/`false`, UTC ISO-8601 datetimes, dict/list cells as
+compact sorted JSON (`observation_ids`, `inputs`, etc.). Observation rows order by
+`(period_start, observation_id)`; allocation rows by `(observation period_start or
+computed_at, observation_id, service_name, span_id, allocation_id)`; unattributed rows by
+`(window_start, window_end, observation_id)`. Filters: `start`/`end` select overlapping
+observations but always export the full stored window; `source`, `service`, `policy`,
+`measurement_type`, `evidence_class` narrow rows (unattributed `service` filters on the
+slice's observation-label text). Only current shares are exported (the same state the
+by-service breakdown reads), and rows from different policies are never summed.
+`allocated_kwh` and `unattributed_kwh` are derived as joules / 3,600,000; all other
+numeric fields are stored/derived as labelled in the column names.
+
+## Retention (`tracecarbon prune`)
+
+`Database.prune(cutoff)` deletes rows whose age predicate is **strictly** less than the
+cutoff (`period_end`, `end_time`, `window_end` or `created_at`), in one transaction and in
+this order: `allocations` and `allocation_unattributed` (when the parent observation's
+`period_end < cutoff` or the observation row is missing), `observations`, `spans`,
+`allocation_runs`, `sci_reports`. A row exactly at the cutoff is kept. `--dry-run` uses the
+same predicates for counts without modifying the database; `VACUUM` runs only after commit
+when requested. There is no schema change and no soft-delete flag. Operator details and
+caveats are in [SECURITY.md](SECURITY.md).
+
 ## Units
 
 | Dimension | Base unit | Supported units (examples) |

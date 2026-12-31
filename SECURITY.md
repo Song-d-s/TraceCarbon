@@ -58,10 +58,13 @@ handles).
   import files and call the fetch route. Keep the token secret, rotate it by restarting
   with a new value, and use an authenticating reverse proxy plus TLS if you expose
   TraceCarbon beyond localhost.
-* **Bundled UI has no token prompt.** Static UI files and `/docs` stay public, but API
-  calls from the browser receive `401` when the token is enabled. Put the site behind a
-  proxy that injects the bearer header, or keep the default unauthenticated mode for local
-  UI use.
+* **Bundled UI token is a shared browser credential.** Static UI files and `/docs` stay
+  public. The UI asks for the token in its sidebar and keeps it in memory mirrored to
+  `sessionStorage` for that tab only, sending it as `Authorization: Bearer`; a `401` shows
+  an authentication prompt. Any script running in that page (or a malicious browser
+  extension) could read the token, and closing the tab or pressing **Forget** is the only
+  browser-side cleanup. Use a proxy or keep the default unauthenticated local mode when
+  that is not acceptable.
 * **No TLS.** Terminate TLS in front of the API if traffic leaves the host.
 * **OTLP receiver accepts any well-formed span.** When the token is enabled it requires
   the bearer header, but it still does not verify which SDK or sender produced a span.

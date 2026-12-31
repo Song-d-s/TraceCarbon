@@ -169,7 +169,34 @@ tracecarbon allocate --db data/examples.db --policy cpu-time-weighted/v1
 # Read-only per-service breakdown across observation windows (filterable)
 tracecarbon allocations --db data/examples.db
 tracecarbon allocations --db data/examples.db --service storefront --policy concurrent-equal-share/v1
+
+# Deterministic CSV exports of the current ledger (observations, allocation shares,
+# and observation-level unattributed slices are separate kinds; stdout by default)
+tracecarbon export observations --db data/examples.db --out observations.csv
+tracecarbon export allocations --db data/examples.db --policy concurrent-equal-share/v1 --out allocations.csv
+tracecarbon export unattributed --db data/examples.db --out unattributed.csv
+
+# Operator retention: delete rows strictly older than a duration (dry-run first)
+tracecarbon prune --db data/examples.db --older-than 30d --dry-run
+tracecarbon prune --db data/examples.db --older-than 30d --vacuum
 ```
+
+CSV exports are UTF-8 without BOM, LF line endings, fixed column order, read-only, and
+current-state only (the latest shares per observation, never summed across policies or
+windows). Window filters select overlapping observations but export each observation's full
+stored bounds. `allocations` and `unattributed` stay separate because unattributed energy
+belongs to an observation window, not a service. Malformed dates, inverted windows, unknown
+policies or unknown enum filters exit with code `2` and an `error:` line on stderr. The API
+equivalents are `GET /api/v1/export/observations`, `/export/allocations` and
+`/export/unattributed` (same filters, `text/csv` attachment).
+
+`tracecarbon prune` removes allocation shares, unattributed slices, observations, spans,
+allocation runs and SCI reports whose window/end/creation time is strictly older than
+`--older-than` (`90s`, `45m`, `12h`, `30d`, `2w`; single positive integer unit). Derived rows
+orphaned by missing observations are removed regardless of age. `--dry-run` reports the same
+per-table counts without writing; `--vacuum` rebuilds the database file after commit. It is
+a CLI-only operator tool (no API route), so schedule it while the server is stopped or
+tolerate SQLite's normal writer locking; see [docs/SECURITY.md](docs/SECURITY.md).
 
 Imports are idempotent (deterministic observation ids), capped at 25 MiB
 (`TRACECARBON_MAX_IMPORT_BYTES`), and also available through `POST /api/v1/import` or the
@@ -182,10 +209,12 @@ Timestamps that already carry an offset are never rewritten.
 
 ### Fetching a Kepler snapshot from Prometheus
 
-Adapters never touch the network. For live Kepler counters, the fetcher queries a
-Prometheus-compatible `/api/v1/query_range` with an explicit range and step, renders the
-matrix as a timestamped Prometheus text snapshot, and imports it through the same
-`kepler-prometheus` parser:
+Import adapters never touch the network. For live Kepler counters, the explicit,
+operator-triggered fetcher queries a Prometheus-compatible `/api/v1/query_range` with an
+explicit range and step, renders the matrix as a timestamped Prometheus text snapshot, and
+imports it through the same `kepler-prometheus` parser. It is available as the CLI command
+below, `POST /api/v1/fetch/kepler`, and the **Fetch a Kepler snapshot** form on the
+Integrations page in the web UI:
 
 ```powershell
 tracecarbon fetch kepler --url http://127.0.0.1:9090 `
@@ -233,7 +262,9 @@ labelled `allocated` — a policy assumption, not a measurement. Select a policy
 a run replaces the current shares for the observations it touches (runs remain history),
 so switching policy never double counts. Records carry `policy`, `policy_parameters`,
 `inputs.span_weight` and `inputs.span_weight_source`. An unknown policy is refused (API
-422, CLI exit 2). See [docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md) §4.
+422, CLI exit 2). In the web UI, the trace detail page has an allocation-policy selector
+and the Services page shows the read-only breakdown below. See
+[docs/MEASUREMENT_AND_ATTRIBUTION.md](docs/MEASUREMENT_AND_ATTRIBUTION.md) §4.
 
 `tracecarbon allocations` and `GET /api/v1/allocations/by-service` give a read-only
 per-service view of the **current** shares grouped by policy and observation window, with
@@ -305,10 +336,14 @@ When the token is set:
   or wrong credentials receive `401` with `WWW-Authenticate: Bearer realm="TraceCarbon"`
   before the route runs or any body is read. Comparison is constant-time.
 * `/docs`, `/redoc`, `/openapi.json` and the static UI files remain public (the OpenAPI
-  document advertises the `BearerAuth` scheme). They expose no telemetry, but the bundled
-  UI has no token prompt: its API calls will receive `401` unless a reverse proxy injects
-  the header. Keep the default unauthenticated mode for local UI use, or put the whole
-  site behind an authenticating proxy that adds the bearer token.
+  document advertises the `BearerAuth` scheme). They expose no telemetry. The bundled web
+  UI has an **API token** control in the sidebar: paste the token there and the tab sends
+  `Authorization: Bearer <token>` on its API calls. The token is held in memory and mirrored
+  to `sessionStorage` for that tab only (cleared by **Forget** or closing the tab; never put
+  in URLs, logs or page text). A `401` shows an authentication prompt instead of data.
+  Because the token lives in the same page process, any script executing in the page could
+  read it; keep the CSP and avoid untrusted browser extensions. Other browser clients must
+  send the same header, or you can put the whole site behind an authenticating proxy.
 * The token must be a single printable ASCII string without whitespace, at least 16
   characters long. An unset or empty variable disables auth; a malformed or too-short value
   fails startup (`tracecarbon serve` exits 2, `create_app` raises `ValueError`) rather than
@@ -331,7 +366,8 @@ Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`
 `allocation-policies`, `import`,
 `fetch/kepler`,
 `sci/calculate`, `sci/reports`, `sci/reports/{report_id}`,
-`sci/reports/{report_id}/export`. OTLP/HTTP is
+`sci/reports/{report_id}/export`, `export/observations`, `export/allocations`,
+`export/unattributed`. OTLP/HTTP is
 received at `POST /v1/traces`; OpenAPI is served at `/openapi.json` and `/docs`. Measurement
 detail responses include series coverage gaps and correlated traces derived from the stored
 ledger.
@@ -339,7 +375,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 276 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 313 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -380,8 +416,16 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 
 - No TLS, multi-tenancy, per-user accounts or rate limiting; default bind is `127.0.0.1`.
   An optional single shared bearer token (`TRACECARBON_API_TOKEN`) protects `/api/*` and
-  `/v1/*`, but it has no roles, expiry or audit trail and the bundled UI has no token
-  prompt. Use TLS and an authenticating reverse proxy if exposed.
+  `/v1/*`; the bundled UI has a sidebar token control (sessionStorage per tab) for it, but
+  there are no roles, expiry or audit trail. Use TLS and an authenticating reverse proxy if
+  exposed.
+- CSV exports and the per-service breakdown report current stored state only; there is no
+  historical time-series export. Exports never sum across policies or observation windows,
+  and allocation shares remain policy results, not measured energy.
+- `tracecarbon prune` is CLI-only, deletes strictly older than the cutoff in one
+  transaction, removes orphaned derived rows, and cannot be undone. SQLite `DELETE` does not
+  overwrite freed pages; use `--vacuum` (and handle backups/volume copies separately) when
+  physical removal matters.
 - Correlation and allocation are CPU-time/energy-only models based on trace timing and
   resource identity; they do not measure per-span hardware energy. GPU, memory, embodied
   hardware and network energy are not modelled. `cpu-time-weighted/v1` divides a slice by
@@ -429,10 +473,16 @@ Priorities, not promises or dates. The current state and open risks are in
   allocation breakdown (`tracecarbon allocations`, `GET /api/v1/allocations/by-service`)
   with policy provenance, unattributed energy and explicit unallocated observations;
   optional single-token bearer authentication for `/api/*` and `/v1/*`
-  (`TRACECARBON_API_TOKEN`, constant-time check, forwarded by the Compose stack). The web
-  UI has no policy selector, breakdown screen or token prompt yet.
-* **Next (v0.2):** CSV export of observations and allocations; operator retention tooling
-  (prune by age) so deletion does not require SQLite commands.
+  (`TRACECARBON_API_TOKEN`, constant-time check, forwarded by the Compose stack);
+  deterministic CSV exports of observations, allocation shares and unattributed slices
+  (CLI + API); operator retention via `tracecarbon prune --older-than` (dry-run, per-table
+  counts, orphan cleanup, optional `--vacuum`); web UI allocation-policy selector on trace
+  detail, read-only by-service/multi-window breakdown on Services, explicit Kepler fetch
+  form on Integrations and a sidebar API token control (memory + `sessionStorage`, `401`
+  prompt).
+* **Next (v0.2):** harden and document the v0.2 line from real usage; Scaphandre live
+  querying/JSON exporter import; live validation of Scaphandre and Kepler on a Linux host
+  with RAPL/powercap and BTF.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
   separate from measurement evidence.

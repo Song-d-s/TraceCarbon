@@ -8,6 +8,63 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Deterministic CSV exports (v0.2).** New `tracecarbon.export` module with fixed
+  `OBSERVATION_COLUMNS`, `ALLOCATION_COLUMNS` and `UNATTRIBUTED_COLUMNS`, exposed as
+  `tracecarbon export {observations,allocations,unattributed}`
+  (`--db`, `--start`, `--end`, `--source`, `--service`, `--policy`, `--measurement-type`,
+  `--evidence-class`, `--out`; stdout when `--out` is omitted or `-`, JSON summary when
+  writing a file) and `GET /api/v1/export/{observations,allocations,unattributed}` (`text/csv;
+  charset=utf-8` attachment, same filters). Exports are read-only current-state views:
+  observations carry reported value/unit plus provenance and evidence class; allocation
+  rows are current shares joined to their observation with policy/run/basis/inputs; the
+  unattributed export is a separate observation-level table. Formats are fixed: UTF-8 without
+  BOM, LF line endings, minimal quoting, `repr` floats, compact sorted JSON cells, UTC
+  ISO-8601 datetimes, deterministic ordering. Window filters select overlapping observations
+  while exporting their full stored bounds; sources/policies/services/types never sum across
+  policies or windows. Invalid dates, inverted windows, unknown policies or unknown enum
+  filters return API `422` / CLI exit `2`. Documented in
+  [docs/DATA_MODEL.md](docs/DATA_MODEL.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+  [docs/EXAMPLES.md](docs/EXAMPLES.md) and ADR-018; tests in `tests/test_export.py`.
+* **Operator retention tooling: `tracecarbon prune` (v0.2).** New `tracecarbon.retention`
+  (`parse_duration`, `cutoff_from_now`, `RetentionError`, `DURATION_HELP`) and
+  `Database.prune(cutoff, dry_run=False, vacuum=False)` exposed only as a CLI command:
+  `tracecarbon prune --db ... --older-than DURATION [--now ISO] [--dry-run] [--vacuum]`.
+  `--older-than` accepts one positive integer with unit `s`, `m`, `h`, `d` or `w`;
+  fractional/compound/zero/negative values and bad `--now` exit `2` with `error:` on stderr.
+  Deletion is a single transaction, strictly older than the UTC cutoff (`period_end`,
+  `end_time`, `window_end`, `created_at`), in child-before-parent order: current
+  allocations and unattributed slices whose observation is old or missing, then
+  observations, spans, allocation runs and SCI reports. `--dry-run` returns identical
+  per-table counts without mutation; `--vacuum` rebuilds the file after commit. A non-dry-run
+  prints a stderr NOTE about SQLite `secure_delete`, file shrinkage and backups. No HTTP
+  route and no automatic schedule. Documented in [README.md](README.md),
+  [docs/SECURITY.md](docs/SECURITY.md), [docs/DATA_MODEL.md](docs/DATA_MODEL.md) and
+  ADR-018; tests in `tests/test_retention.py`.
+* **Web UI: allocation policy selector, by-service breakdown, Kepler fetch form and API
+  token handling (v0.2).**
+  * Trace detail loads `GET /api/v1/allocation-policies` into an accessible **Allocation
+    policy** select and posts `{"policy": "<id>"}` to `/api/v1/allocations/run`; the success
+    notice names the policy from the response.
+  * Services adds an **Allocation by service and window** panel fed by
+    `GET /api/v1/allocations/by-service` (filters: UTC window start/end, service, policy;
+    inverted or malformed windows rejected client-side before any request). It lists
+    per-policy totals in separate rows with an explicit mixed-policy notice and never shows
+    a combined grand total; per-service rows show each observation window's full bounds,
+    allocated/unattributed energy, coverage, run ids and policy parameters; unattributed
+    slices remain observation-level, unallocated observations are listed with reasons, and
+    policy assumptions/limitations are expandable. The existing service ledger now labels
+    its allocated column "(all policies)" with a caveat pointing to the breakdown.
+  * Integrations adds the **Fetch a Kepler snapshot** form (`POST /api/v1/fetch/kepler`):
+    URL, UTC start/end, step, metric, zone, timeout and optional identity fields with
+    client-side validation, a summary table (query URL, PromQL, window, series/samples) and
+    `422`/`502` errors; copy now states this explicit query is the only network-calling
+    feature. Overview copy no longer hardcodes `concurrent-equal-share/v1`.
+  * New `auth.ts` (token in memory mirrored to tab `sessionStorage`), `TokenControl` in the
+    sidebar on every route, bearer header injection in `apiGet`/`apiSend`, a single
+    authentication-required message on `401`, and `useApi` refetch on token change with
+    stale requests aborted. The token is validated to the 16-character minimum client-side
+    and never rendered after saving. Documented in ADR-019 and
+    [docs/SECURITY.md](docs/SECURITY.md); web tests expanded from 14 to 22.
 * **Optional API bearer-token authentication (v0.2).** Set `TRACECARBON_API_TOKEN` (or
   pass `api_token=` to `create_app`) to require `Authorization: Bearer <token>` on every
   `/api`, `/api/*`, `/v1` and `/v1/*` request, including `/api/v1/health`, imports,
@@ -26,8 +83,8 @@ All notable changes to TraceCarbon are documented here. The format follows
   (`resolve_api_token`, `bearer_credential`, `token_matches`,
   `AuthConfigurationError`). The Compose Collector exporter, feeder and TraceCarbon health
   checks (also the Dockerfile `HEALTHCHECK`) forward `TRACECARBON_API_TOKEN` when set. The
-  bundled web UI has no token prompt, so its API calls receive `401` in token mode unless a
-  reverse proxy injects the header. Documented in [README.md](README.md),
+  bundled web UI has a sidebar token control (see the web UI entry above) that sends the
+  bearer header on its API calls. Documented in [README.md](README.md),
   [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md), `.env.example` and
   ADR-017. One shared secret only: no users, roles, expiry, revocation list or audit log.
 * **Per-service multi-window allocation breakdown (v0.2).** Read-only
