@@ -32,6 +32,7 @@ from .service import (
     allocation_by_service,
     correlation_summary,
     create_sci_report,
+    export_allocation_runs_csv,
     export_allocations_csv,
     export_observations_csv,
     export_unattributed_csv,
@@ -373,6 +374,10 @@ def cmd_export(args: argparse.Namespace) -> int:
                 measurement_type=args.measurement_type,
                 evidence_class=args.evidence_class,
             )
+        elif args.export_kind == "allocation-runs":
+            text = export_allocation_runs_csv(
+                db, start=start, end=end, policy=args.policy, run_id=args.run_id
+            )
         elif args.export_kind == "allocations":
             text = export_allocations_csv(
                 db,
@@ -408,6 +413,9 @@ def cmd_export(args: argparse.Namespace) -> int:
             print(f"error: could not write CSV to {args.out}: {exc}", file=sys.stderr)
             return 2
         print(_json({"export": args.export_kind, "rows": rows, "out": args.out}))
+    elif args.export_kind == "allocation-runs" and hasattr(sys.stdout, "buffer"):
+        # Keep piped output byte-identical to the file and HTTP response on Windows.
+        sys.stdout.buffer.write(text.encode("utf-8"))
     else:
         sys.stdout.write(text)
     return 0
@@ -727,7 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_export = sub.add_parser(
         "export",
-        help="Export stored observations or current allocation shares as deterministic CSV",
+        help="Export observations, allocation details or run summaries as deterministic CSV",
     )
     export_sub = p_export.add_subparsers(dest="export_kind", required=True)
     p_exp_obs = export_sub.add_parser(
@@ -751,6 +759,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
     )
     p_exp_obs.set_defaults(func=cmd_export)
+
+    p_exp_runs = export_sub.add_parser(
+        "allocation-runs", help="Export one summary per retained allocation run in creation order"
+    )
+    _common_db(p_exp_runs)
+    p_exp_runs.add_argument("--start", help="ISO-8601 lower bound for overlapping run windows")
+    p_exp_runs.add_argument("--end", help="ISO-8601 upper bound for overlapping run windows")
+    p_exp_runs.add_argument("--policy", help=f"Only runs with this policy id (supported: {policy_ids})")
+    p_exp_runs.add_argument("--run-id", help="Export the summary of one retained allocation run")
+    p_exp_runs.add_argument(
+        "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
+    )
+    p_exp_runs.set_defaults(func=cmd_export)
 
     p_exp_alloc = export_sub.add_parser(
         "allocations",

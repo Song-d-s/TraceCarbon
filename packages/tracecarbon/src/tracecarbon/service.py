@@ -13,7 +13,7 @@ from typing import Any
 from .adapters import AdapterError, ImportOptions, adapter_info
 from .allocation import AllocationPolicyError, allocate, get_policy, policy_registry_info
 from .correlation import correlate_span
-from .export import allocations_csv, observations_csv, unattributed_csv
+from .export import allocation_runs_csv, allocations_csv, observations_csv, unattributed_csv
 from .fetch import KeplerFetchResult, ScaphandreFetchResult
 from .schemas import (
     ALLOCATION_BASIS,
@@ -40,6 +40,7 @@ __all__ = [
     "allocation_run_detail",
     "allocation_summary",
     "correlation_summary",
+    "export_allocation_runs_csv",
     "export_allocations_csv",
     "export_observations_csv",
     "export_unattributed_csv",
@@ -866,6 +867,23 @@ def export_observations_csv(
         end=end,
     )
     return observations_csv(rows)
+
+
+def export_allocation_runs_csv(
+    db: Database,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    policy: str | None = None,
+    run_id: str | None = None,
+) -> str:
+    """Export full run summaries ordered by creation time and id, including runs without shares."""
+    start, end = _export_window(start, end)
+    if policy is not None:
+        get_policy(policy)
+    if run_id and db.get_allocation_run(run_id) is None:
+        raise AllocationRunNotFound(f"allocation run {run_id!r} not found")
+    return allocation_runs_csv(db.export_allocation_runs(start=start, end=end, policy=policy, run_id=run_id))
 
 
 def export_allocations_csv(

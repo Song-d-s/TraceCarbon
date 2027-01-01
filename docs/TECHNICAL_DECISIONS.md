@@ -395,3 +395,20 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   empty `allocations` list in run detail. History grows with every run until `prune`
   removes runs/observations past the cutoff. There is no web UI for run history in this
   increment; the existing APIs are the interface.
+
+## ADR-022: Export one summary per allocation run
+
+* **Status** Proposed.
+* **Context** Run detail answers questions about one policy decision. Comparing
+  reruns from the current shares can lose earlier decisions, and the recent runs
+  list has a row limit.
+* **Decision** Give `allocation-runs` its own [fixed column order](API.md#allocation-runs-over-time).
+  Read the retained `allocation_runs` payloads in ascending `(created_at, run_id)`
+  order. Filter on overlap with the run window, policy id and optional run id.
+  Keep original totals, policy parameters, engine version and warnings. Count
+  archived shares by run and list their surviving observations' evidence classes.
+  Neither the current shares nor the order of inserts determine the result.
+* **Consequences** Repeated runs stay separate even when they cover identical
+  windows. An old run that allocated spans but lost its share history still has
+  a row marked `missing`. A nonzero archive count shows that some shares survive.
+  It cannot establish completeness. Existing CSV layouts and retention stay unchanged.

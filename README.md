@@ -210,6 +210,8 @@ tracecarbon allocations --db data/examples.db --service storefront --policy conc
 tracecarbon export observations --db data/examples.db --out observations.csv
 tracecarbon export allocations --db data/examples.db --policy concurrent-equal-share/v1 --out allocations.csv
 tracecarbon export unattributed --db data/examples.db --out unattributed.csv
+# Compare allocation runs in creation order, including runs with missing share history.
+tracecarbon export allocation-runs --db data/examples.db --out runs.csv
 # Optional: export one archived allocation run (run ids come from the API/breakdown)
 tracecarbon export allocations --db data/examples.db --run-id <run_id> --out run-allocations.csv
 tracecarbon export unattributed --db data/examples.db --run-id <run_id> --out run-unattributed.csv
@@ -220,7 +222,11 @@ tracecarbon prune --db data/examples.db --older-than 30d --vacuum
 ```
 
 CSV exports are UTF-8 without BOM, LF line endings, fixed column order, and read-only.
-By default they report current state (the latest shares per observation, never summed
+The [allocation-runs export](docs/API.md#allocation-runs-over-time) returns one row per
+retained run with its full window, policy, totals, warnings and archive status. Use
+`GET /api/v1/export/allocation-runs` for the same CSV over HTTP.
+
+The detail exports default to current state (the latest shares per observation, never summed
 across policies or windows); `--run-id` / `?run_id=...` on `allocations` and
 `unattributed` exports one archived run instead, never mixed with other runs. A run's
 shares are archived in `allocation_history` (migration v3); pre-v3 runs whose shares were
@@ -496,9 +502,9 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
   `/v1/*`; the bundled UI has a sidebar token control (sessionStorage per tab) for it, but
   there are no roles, expiry or audit trail. Use TLS and an authenticating reverse proxy if
   exposed.
-- CSV exports and the per-service breakdown report current stored state by default;
-  per-run exports and `GET /api/v1/allocations/runs/{run_id}` read one archived run's
-  shares from `allocation_history` but there is still no cross-run time-series export.
+- Detail CSV exports and the per-service breakdown report current state by default.
+  Per-run exports and `GET /api/v1/allocations/runs/{run_id}` read one archived run's
+  shares from `allocation_history`. The time series exports run summaries only.
   Exports never sum across runs, policies or observation windows, and allocation shares
   remain policy results, not measured energy. Pre-v3 runs whose per-span shares were
   overwritten before the archive migration have no archived shares (their run payload and
@@ -568,7 +574,7 @@ Priorities, not promises or dates. The current state and open risks are in
   RAPL/powercap and BTF; web UI for allocation run history; scheduled retention example;
   POSIX shell walkthroughs; harden from real user feedback.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
-  status; Collector-side sampling provenance; optional cross-run time-series exports and
+  status; Collector-side sampling provenance; additional time-series exports and
   cloud-bill reconciliation import kept separate from measurement evidence.
 
 ## Contributing and license

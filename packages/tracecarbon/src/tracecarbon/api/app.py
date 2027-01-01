@@ -51,6 +51,7 @@ from ..service import (
     allocation_summary,
     correlation_summary,
     create_sci_report,
+    export_allocation_runs_csv,
     export_allocations_csv,
     export_observations_csv,
     export_unattributed_csv,
@@ -653,6 +654,33 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return _csv_response(text, "tracecarbon-observations.csv")
+
+    @app.get(
+        "/api/v1/export/allocation-runs",
+        tags=["exports"],
+        summary="Export allocation run summaries in creation order as CSV (read-only)",
+        responses=CSV_RESPONSE_DOC,
+    )
+    def export_allocation_runs_route(
+        db: DbDep,
+        window: WindowDep,
+        policy: str | None = None,
+        run_id: str | None = None,
+    ) -> Response:
+        """One row per retained run, ordered by created_at then run_id. Window filters
+        select overlapping runs and preserve their full totals. Share counts and observation
+        evidence classes describe surviving history only. Runs may cover the same inputs.
+        """
+        start, end = window
+        try:
+            text = export_allocation_runs_csv(
+                db, start=start, end=end, policy=policy or None, run_id=run_id or None
+            )
+        except AllocationRunNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _csv_response(text, "tracecarbon-allocation-runs.csv")
 
     @app.get(
         "/api/v1/export/allocations",
