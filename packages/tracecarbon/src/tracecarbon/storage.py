@@ -807,6 +807,50 @@ class Database:
             end=end,
         )
 
+    def export_allocation_runs(
+        self,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        policy: str | None = None,
+        run_id: str | None = None,
+    ) -> list[tuple[AllocationRun, int, list[str]]]:
+        """Return retained runs with their surviving share count and observation evidence classes."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if start:
+            clauses.append("r.window_end > ?")
+            params.append(_iso(start))
+        if end:
+            clauses.append("r.window_start < ?")
+            params.append(_iso(end))
+        if policy:
+            clauses.append("r.policy = ?")
+            params.append(policy)
+        if run_id:
+            clauses.append("r.run_id = ?")
+            params.append(run_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        # Start with the run payload so missing or pruned shares never erase a summary.
+        # Count only archive rows. Totals always come from the original run.
+        rows = self.conn.execute(
+            "SELECT r.payload, COUNT(h.allocation_id) AS share_count, "
+            "GROUP_CONCAT(DISTINCT NULLIF(o.evidence_class, '')) AS classes "
+            "FROM allocation_runs r "
+            "LEFT JOIN allocation_history h ON h.run_id = r.run_id "
+            "LEFT JOIN observations o ON o.observation_id = h.observation_id "
+            f"{where} GROUP BY r.run_id ORDER BY r.created_at, r.run_id",
+            params,
+        )
+        return [
+            (
+                AllocationRun.model_validate_json(row["payload"]),
+                row["share_count"],
+                sorted(row["classes"].split(",")) if row["classes"] else [],
+            )
+            for row in rows
+        ]
+
     def export_allocation_history(
         self,
         *,

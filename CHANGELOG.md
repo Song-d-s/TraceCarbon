@@ -6,6 +6,12 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* `tracecarbon export allocation-runs` and `GET /api/v1/export/allocation-runs`
+  export a deterministic [time series of allocation runs](docs/API.md#allocation-runs-over-time)
+  with policy provenance and the availability of archived shares.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

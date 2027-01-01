@@ -244,10 +244,11 @@ these projections.
 
 ## CSV exports (read-only)
 
-Three separate export kinds keep evidence categories distinct — they are never merged
-into one unlabelled table. By default they export current state; `allocations` and
-`unattributed` also accept `run_id` (CLI `--run-id`, API `?run_id=...`) to export one
-archived run instead.
+The [allocation run time series](API.md#allocation-runs-over-time) exports one summary
+per retained run in `(created_at, run_id)` order, with the policy and share history
+on each row. The three detail exports below show current state by default.
+`allocations` and `unattributed` also accept `run_id` (CLI `--run-id`, API `?run_id=...`)
+to export one archived run instead.
 
 | Kind | Source | CLI / API | Fixed columns |
 |---|---|---|---|

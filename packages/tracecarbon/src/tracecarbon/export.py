@@ -1,4 +1,4 @@
-"""Deterministic CSV serialization for observations and current allocations.
+"""Deterministic CSV serialization for observations, allocation details and run summaries.
 
 The exports deliberately keep evidence categories in separate tables:
 
@@ -7,7 +7,8 @@ The exports deliberately keep evidence categories in separate tables:
 * allocations carry current shares from one policy per observation, together with
   the observation window, source and evidence class they were derived from;
 * unattributed slices carry energy that an allocation run could not attribute to
-  a span, tied to the observation window and policy.
+  a span, tied to the observation window and policy;
+* run summaries preserve each policy result with its own window and archive status.
 
 No function here turns a power observation into energy or sums shares across
 policies or observation windows. Formatting is locale-independent: UTF-8, LF line
@@ -23,7 +24,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from .schemas import AllocationRecord, MeasurementObservation
+from .schemas import AllocationRecord, AllocationRun, MeasurementObservation
 
 OBSERVATION_COLUMNS: tuple[str, ...] = (
     "observation_id",
@@ -108,6 +109,30 @@ ALLOCATION_COLUMNS: tuple[str, ...] = (
     "limitations",
     "engine_version",
     "computed_at",
+)
+
+ALLOCATION_RUN_COLUMNS: tuple[str, ...] = (
+    "run_id",
+    "schema_version",
+    "created_at",
+    "window_start",
+    "window_end",
+    "policy",
+    "policy_version",
+    "policy_parameters",
+    "engine_version",
+    "observations_considered",
+    "observations_allocated",
+    "observations_skipped",
+    "spans_considered",
+    "spans_allocated",
+    "matched_observation_joules",
+    "allocated_joules_total",
+    "unattributed_joules_total",
+    "archived_share_count",
+    "share_history",
+    "archived_observation_evidence_classes",
+    "warnings",
 )
 
 UNATTRIBUTED_COLUMNS: tuple[str, ...] = (
@@ -255,6 +280,38 @@ def _allocation_row(record: AllocationRecord, obs: MeasurementObservation | None
 def allocations_csv(rows: Iterable[tuple[AllocationRecord, MeasurementObservation | None]]) -> str:
     """Serialize current allocation shares in the given order with a fixed header."""
     return _write_csv(ALLOCATION_COLUMNS, (_allocation_row(record, obs) for record, obs in rows))
+
+
+def _allocation_run_row(run: AllocationRun, share_count: int, classes: list[str]) -> list[Any]:
+    history = "present" if share_count else "missing" if run.spans_allocated else "no_shares"
+    return [
+        run.run_id,
+        run.schema_version,
+        run.created_at,
+        run.window_start,
+        run.window_end,
+        run.policy,
+        run.policy_version,
+        run.policy_parameters,
+        run.engine_version,
+        run.observations_considered,
+        run.observations_allocated,
+        run.observations_skipped,
+        run.spans_considered,
+        run.spans_allocated,
+        run.matched_observation_joules,
+        run.allocated_joules_total,
+        run.unattributed_joules_total,
+        share_count,
+        history,
+        classes,
+        run.warnings,
+    ]
+
+
+def allocation_runs_csv(rows: Iterable[tuple[AllocationRun, int, list[str]]]) -> str:
+    """Serialize one independent policy result per run in the supplied order."""
+    return _write_csv(ALLOCATION_RUN_COLUMNS, (_allocation_run_row(*row) for row in rows))
 
 
 def unattributed_csv(rows: Iterable[dict[str, Any]]) -> str:
