@@ -621,12 +621,18 @@ const EMPTY_HISTORY_RUN: AllocationRun = {
   run_id: 'alr-no-history',
   policy: 'concurrent-equal-share/v1',
   policy_parameters: {},
-  observations_allocated: 0,
+};
+
+const NO_ALLOCATIONS_RUN: AllocationRun = {
+  ...ARCHIVED_RUN,
+  run_id: 'alr-no-allocations',
+  observations_allocated: 1,
+  observations_skipped: 1,
   spans_allocated: 0,
-  matched_observation_joules: 0,
   allocated_joules_total: 0,
-  unattributed_joules_total: 0,
-  warnings: [],
+  unattributed_joules_total: 60,
+  conservation_ratio: 0,
+  warnings: ['No eligible spans in the window.'],
 };
 
 const ARCHIVED_SHARE: AllocationRecord = {
@@ -785,11 +791,11 @@ const ARCHIVED_NOTE =
 
 function archivedRunDetail(url: URL, path: string): Response {
   const runId = decodeURIComponent(path.slice('/api/v1/allocations/runs/'.length));
-  const run = [ARCHIVED_RUN, EMPTY_HISTORY_RUN].find((item) => item.run_id === runId);
+  const run = [ARCHIVED_RUN, EMPTY_HISTORY_RUN, NO_ALLOCATIONS_RUN].find((item) => item.run_id === runId);
   if (!run) return jsonResponse({ detail: `allocation run ${runId} not found` }, 404);
   const limit = Number(url.searchParams.get('limit') ?? 50);
   const offset = Number(url.searchParams.get('offset') ?? 0);
-  if (run.run_id === EMPTY_HISTORY_RUN.run_id) {
+  if (run.run_id === EMPTY_HISTORY_RUN.run_id || run.run_id === NO_ALLOCATIONS_RUN.run_id) {
     return jsonResponse({ run, allocations: [], total: 0, limit, offset, note: ARCHIVED_NOTE });
   }
   const allShares = Array.from({ length: 60 }, (_, index) => ({
@@ -823,14 +829,13 @@ function installFetch() {
     if (path === '/api/v1/measurements/obs-1') return jsonResponse(OBSERVATION);
     if (path === '/api/v1/adapters') return jsonResponse(ADAPTERS);
     if (path === '/api/v1/allocation-policies') return jsonResponse(POLICIES);
-    if (path === '/api/v1/allocations/runs') return jsonResponse({ runs: [], total: 0 });
     if (path === '/api/v1/allocations/by-service') return jsonResponse(breakdownFor(url));
     if (path === '/api/v1/allocations/runs') {
       if (archivedMode === 'pending') return new Promise<Response>(() => {});
       if (archivedMode === 'unauthorized') return jsonResponse({ detail: 'authentication required' }, 401);
       if (archivedMode === 'fail') return jsonResponse({ detail: 'runs store unavailable' }, 500);
       if (archivedMode === 'empty') return jsonResponse({ runs: [], total: 0 });
-      return jsonResponse({ runs: [ARCHIVED_RUN, EMPTY_HISTORY_RUN], total: 2 });
+      return jsonResponse({ runs: [ARCHIVED_RUN, EMPTY_HISTORY_RUN, NO_ALLOCATIONS_RUN], total: 3 });
     }
     if (path.startsWith('/api/v1/allocations/runs/')) return archivedRunDetail(url, path);
     if (path === '/api/v1/fetch/kepler' && method === 'POST') {
@@ -899,11 +904,6 @@ describe('Overview', () => {
 });
 
 describe('Services page', () => {
-  it('provides archived allocation history independently of the current policy tables', async () => {
-    renderAt('#/services');
-    expect(await screen.findByRole('heading', { name: 'Archived allocation runs' })).toBeInTheDocument();
-    expect(await screen.findByText('No archived allocation runs')).toBeInTheDocument();
-  });
   it('renders correlation coverage and the service ledger', async () => {
     renderAt('#/services');
     expect(await screen.findByRole('heading', { name: 'Services under the lens.' })).toBeInTheDocument();
@@ -985,7 +985,7 @@ describe('Archived allocation runs (#14)', () => {
     expect(within(screen.getByRole('group', { name: 'Run-stored totals' })).getByText('0.5')).toBeInTheDocument();
     expect(screen.getByText(/Stored on the run record at run time/)).toBeInTheDocument();
     expect(screen.getAllByText(/never added to/i).length).toBeGreaterThan(0);
-    expect(within(screen.getByLabelText('Archived run')).getAllByRole('option')).toHaveLength(2);
+    expect(within(screen.getByLabelText('Archived run')).getAllByRole('option')).toHaveLength(3);
   });
 
   it('lists archived shares as surviving history with pagination', async () => {
@@ -1016,7 +1016,23 @@ describe('Archived allocation runs (#14)', () => {
     expect(screen.getByRole('heading', { name: 'Run-stored totals · this run only' })).toBeInTheDocument();
     expect(screen.getByText('Missing archived history')).toBeInTheDocument();
     expect(screen.getByText(/not a zero result/)).toBeInTheDocument();
+    expect(screen.getByText(/spans were allocated.*no archived per-span shares/i)).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Run-stored totals' })).getAllByText('30 J')).toHaveLength(2);
     expect(screen.queryByRole('heading', { name: 'Archived per-span shares · surviving history only' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Archived per-span shares' })).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a genuine no-allocation run from missing archive history', async () => {
+    const user = userEvent.setup();
+    renderAt('#/services');
+    await user.selectOptions(await screen.findByLabelText('Archived run'), 'alr-no-allocations');
+    expect(await screen.findByRole('heading', { name: 'Run record · alr-no-allocations' })).toBeInTheDocument();
+    expect(screen.getByText('No per-span allocations')).toBeInTheDocument();
+    expect(screen.getByText(/No spans were allocated in this run/)).toBeInTheDocument();
+    expect(screen.queryByText('Missing archived history')).not.toBeInTheDocument();
+    const totals = screen.getByRole('group', { name: 'Run-stored totals' });
+    expect(within(totals).getByText('0 J')).toBeInTheDocument();
+    expect(within(totals).getAllByText('60 J')).toHaveLength(2);
     expect(screen.queryByRole('group', { name: 'Archived per-span shares' })).not.toBeInTheDocument();
   });
 
