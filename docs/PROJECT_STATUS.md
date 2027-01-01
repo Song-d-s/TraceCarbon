@@ -1191,3 +1191,5 @@ Version and release verification for `v0.2.1` (tag at `175bb1c`):
 * Landing page (Pages deployed after `175bb1c`) returned 200 and contains `v0.2.1`, the
   `tracecarbon-otel[api,demo]==0.2.1` command, the PyPI 0.2.1 link and the 0.2.1 release
   wheel link.
+
+Final documentation CI: run `53129477846` on `6e23241` (push to `main`) was **Success** with all six active jobs green (Dependency review skipped on push), and Pages build/deployment run `53129476628` succeeded.
