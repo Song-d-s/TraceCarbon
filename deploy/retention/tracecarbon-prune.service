@@ -1,0 +1,16 @@
+[Unit]
+Description=TraceCarbon age-based retention prune
+Documentation=https://github.com/gaurav09x/TraceCarbon/blob/main/docs/RETENTION.md
+# Create /etc/tracecarbon/retention.env before enabling the timer.
+ConditionPathExists=/etc/tracecarbon/retention.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/tracecarbon/retention.env
+# Edit the binary path if TraceCarbon is installed somewhere other than /usr/local/bin.
+# No --vacuum here: VACUUM needs exclusive access and free disk space. See docs/RETENTION.md.
+ExecStart=/usr/local/bin/tracecarbon prune --db ${TRACECARBON_DB} --older-than ${TRACECARBON_RETENTION}
+User=tracecarbon
+Group=tracecarbon
+Nice=10
+IOSchedulingClass=idle

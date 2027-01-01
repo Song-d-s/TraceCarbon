@@ -403,7 +403,8 @@ across policies. Unknown policy/enum values, inverted windows and malformed date
 
 `prune` prints JSON counts per table; rows exactly at the cutoff are kept. See
 [SECURITY.md](SECURITY.md) for what is deleted, what remains in backups/WAL/volume copies
-and why `--vacuum` is not a forensic guarantee.
+and why `--vacuum` is not a forensic guarantee, and [RETENTION.md](RETENTION.md) for opt-in
+cron and systemd timer examples (TraceCarbon itself has no scheduler).
 
 ### Web UI walkthrough for the v0.2 additions
 

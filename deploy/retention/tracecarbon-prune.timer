@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily TraceCarbon retention prune
+
+[Timer]
+# Local time on the host. RandomizedDelaySec spreads load across hosts.
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=tracecarbon-prune.service
+
+[Install]
+WantedBy=timers.target

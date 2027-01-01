@@ -1,0 +1,13 @@
+# TraceCarbon retention example for a user's crontab (crontab -e).
+# TraceCarbon ships no scheduler; this entry is opt-in and runs only on this host.
+# Use absolute paths and a log file writable by the cron user.
+#
+# 1. Validate the exact command and window first (dry-run never deletes):
+#    17 3 * * * /opt/tracecarbon/.venv/bin/tracecarbon prune --db /var/lib/tracecarbon/tracecarbon.db --older-than 30d --dry-run >> /var/log/tracecarbon-prune.log 2>&1
+#
+# 2. After checking the dry-run counts, replace the line below with the real run:
+#    17 3 * * * /opt/tracecarbon/.venv/bin/tracecarbon prune --db /var/lib/tracecarbon/tracecarbon.db --older-than 30d >> /var/log/tracecarbon-prune.log 2>&1
+#
+# --vacuum is intentionally omitted: run it only when the server is stopped or writers are
+# quiesced, and only when free disk space is available. See docs/RETENTION.md.
+17 3 * * * /opt/tracecarbon/.venv/bin/tracecarbon prune --db /var/lib/tracecarbon/tracecarbon.db --older-than 30d --dry-run >> /var/log/tracecarbon-prune.log 2>&1

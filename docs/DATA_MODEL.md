@@ -283,7 +283,8 @@ observation is old/missing **or** its allocation run is old/missing), `observati
 `spans`, `allocation_runs`, `sci_reports`. A row exactly at the cutoff is kept. `--dry-run` uses the
 same predicates for counts without modifying the database; `VACUUM` runs only after commit
 when requested. There is no schema change and no soft-delete flag. Operator details and
-caveats are in [SECURITY.md](SECURITY.md).
+caveats are in [SECURITY.md](SECURITY.md); opt-in cron/systemd templates are in
+[RETENTION.md](RETENTION.md).
 
 ## Units
 

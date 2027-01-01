@@ -270,8 +270,9 @@ unattributed slices, observations, spans, allocation runs and SCI reports whose 
 `--older-than` (`90s`, `45m`, `12h`, `30d`, `2w`; single positive integer unit). Derived rows
 orphaned by missing observations are removed regardless of age. `--dry-run` reports the same
 per-table counts without writing; `--vacuum` rebuilds the database file after commit. It is
-a CLI-only operator tool (no API route), so schedule it while the server is stopped or
-tolerate SQLite's normal writer locking; see [docs/SECURITY.md](docs/SECURITY.md).
+a CLI-only operator tool (no API route, no built-in scheduler), so schedule it while the
+server is stopped or tolerate SQLite's normal writer locking; see [docs/SECURITY.md](docs/SECURITY.md)
+and the opt-in cron/systemd examples in [docs/RETENTION.md](docs/RETENTION.md).
 
 Imports are idempotent (deterministic observation ids), capped at 25 MiB
 (`TRACECARBON_MAX_IMPORT_BYTES`), and also available through `POST /api/v1/import` or the

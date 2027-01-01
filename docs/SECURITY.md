@@ -210,7 +210,8 @@ tracecarbon prune --db data/tracecarbon.db --older-than 12h --now 2026-12-30T00:
   delete route would be too easy to misuse). Stop `tracecarbon serve` and other writers
   before a large prune; SQLite's busy timeout/WAL still protects concurrent readers, but
   `VACUUM` needs exclusive access and can fail while the server holds a connection. Run it
-  on a schedule from the host's task scheduler/cron, not from the API.
+  on a schedule from the host's task scheduler/cron, not from the API; copy-pastable
+  opt-in examples are in [RETENTION.md](RETENTION.md).
 
 **Full deletion and backups.**
 

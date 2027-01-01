@@ -8,6 +8,11 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* Opt-in scheduled retention examples in `docs/RETENTION.md` and `deploy/retention/`:
+  systemd service/timer and cron templates (dry-run first, logs, explicit `--vacuum`
+  caveat), plus container and Windows Task Scheduler guidance. TraceCarbon still has no
+  built-in scheduler, HTTP prune/delete route or hidden background job; examples are opt-in
+  and tested for drift with `tests/test_retention_examples.py`.
 * README install and source quick-starts now show both Windows PowerShell and Linux/macOS/WSL
   POSIX shell commands, using `.venv/bin/python` and `.venv/bin/tracecarbon` for the POSIX
   paths. The POSIX commands are clearly marked as not executed by the maintainer on Linux or
