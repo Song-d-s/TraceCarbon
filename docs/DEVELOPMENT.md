@@ -24,6 +24,28 @@ Copy-Item .env.example .env   # optional; see environment variables below
 
 The editable install needs `README.md` to exist (Hatchling reads it).
 
+The editable install needs `README.md` to exist (Hatchling reads it). The distribution name
+is `tracecarbon-otel`; editable installs from the repository root work with `.[extras]` as
+above, and the import package/CLI remain `tracecarbon`.
+
+## POSIX shell (Linux, macOS, WSL)
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[api,demo,dev]"
+python -m pytest -q
+python -m ruff check packages tests apps/demo-service deploy/demo-measurements
+python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
+python -m mypy packages/tracecarbon/src
+```
+
+The same interpreter runs the app (`python -m tracecarbon.cli serve ...` or
+`.venv/bin/tracecarbon serve --db data/tracecarbon.db`). The release workflow builds the
+web UI into the package before `python -m build`, so a wheel built by hand with
+`python -m build` has no bundled UI unless you copy `apps/web/dist` to
+`packages/tracecarbon/src/tracecarbon/webui` first. See [RELEASE.md](RELEASE.md).
+
 ## Everyday commands
 
 | Task | Command |
@@ -113,7 +135,7 @@ shell or process manager.
 
 ```
 packages/tracecarbon/src/tracecarbon/   Python package (core, adapters, API, CLI)
-tests/                                  pytest suite (229 tests as of the 2026-12-30 pass)
+tests/                                  pytest suite (349 tests as of the v0.2.0 release pass)
 apps/web/                               React + TypeScript + Vite UI and its tests
 apps/demo-service/                      Instrumented FastAPI service exporting OTLP/HTTP
 deploy/otel/collector.yaml              Example OpenTelemetry Collector config

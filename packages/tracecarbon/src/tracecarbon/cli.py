@@ -66,6 +66,18 @@ def _open_db(path: str) -> Database:
     return db
 
 
+def _default_web_dir() -> Path | None:
+    """Prefer a local UI build, then the UI bundled in the wheel/sdist."""
+    candidates = (
+        Path.cwd() / "apps" / "web" / "dist",
+        Path(__file__).resolve().parent / "webui",
+    )
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate
+    return None
+
+
 # ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
@@ -75,14 +87,14 @@ def cmd_serve(args: argparse.Namespace) -> int:
     try:
         import uvicorn
     except ImportError:  # pragma: no cover
-        print("error: serving needs the [api] extra: pip install -e '.[api]'", file=sys.stderr)
+        print("error: serving needs the [api] extra: pip install tracecarbon-otel[api]", file=sys.stderr)
         return 1
     from .api import create_app
 
     web_dir = args.web_dir
     if web_dir is None:
-        candidate = Path.cwd() / "apps" / "web" / "dist"
-        web_dir = str(candidate) if (candidate / "index.html").is_file() else None
+        default_web_dir = _default_web_dir()
+        web_dir = str(default_web_dir) if default_web_dir is not None else None
     try:
         app = create_app(db_path=args.db, web_dir=web_dir)
     except ValueError as exc:
@@ -95,7 +107,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     if web_dir:
         print(f"UI served from {web_dir}")
     else:
-        print("UI build not found (apps/web/dist); API and /docs only.")
+        print("UI build not found (apps/web/dist or bundled webui); API and /docs only.")
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     return 0
 

@@ -19,7 +19,21 @@ never overstating what a number means. Contributions are reviewed with that in m
 5. **Tests are deterministic.** Use synthetic fixtures only; never depend on live hardware,
    real grid APIs or network access in tests.
 
-## Development setup
+## Where to start
+
+* Browse the [`good first issue`](https://github.com/gaurav09x/TraceCarbon/labels/good%20first%20issue)
+  and [`help wanted`](https://github.com/gaurav09x/TraceCarbon/labels/help%20wanted) labels.
+* Open a [Discussion](https://github.com/gaurav09x/TraceCarbon/discussions) for usage
+  questions, method debates or a trial report.
+* Real-world validation on Linux hardware with RAPL/powercap and BTF is the highest-value
+  contribution right now. Read `docs/PROJECT_STATUS.md` before proposing a measurement
+  claim.
+* Releases are cut from `main` with the checklist in [docs/RELEASE.md](docs/RELEASE.md).
+
+The Python distribution is `tracecarbon-otel`; the import package and CLI are `tracecarbon`.
+The plain `tracecarbon` name on PyPI belongs to an unrelated project.
+
+## Development setup (PowerShell)
 
 ```powershell
 python -m venv .venv
@@ -29,6 +43,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
 ```
+
+On Linux, macOS or WSL, use the POSIX commands in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#posix-shell-linux-macos-wsl).
 
 For the web UI (Node 20+):
 

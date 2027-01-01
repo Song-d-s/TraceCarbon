@@ -3,8 +3,8 @@ requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "tracecarbon"
-version = "0.1.0"
+name = "tracecarbon-otel"
+version = "0.2.0"
 description = "Connect OpenTelemetry traces with transparent, standards-aligned energy and carbon evidence."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,6 +18,9 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Topic :: System :: Monitoring",
+  "Environment :: Console",
+  "Framework :: FastAPI",
+  "Operating System :: OS Independent",
 ]
 dependencies = [
   "pydantic>=2.14.4,<3",
@@ -42,8 +45,21 @@ dev = [
   "opentelemetry-exporter-otlp-proto-http>=1.46.2,<2",
 ]
 
+[project.urls]
+Homepage = "https://gaurav09x.github.io/TraceCarbon/"
+Documentation = "https://gaurav09x.github.io/TraceCarbon/"
+Repository = "https://github.com/gaurav09x/TraceCarbon"
+Issues = "https://github.com/gaurav09x/TraceCarbon/issues"
+Changelog = "https://github.com/gaurav09x/TraceCarbon/blob/main/CHANGELOG.md"
+Discussions = "https://github.com/gaurav09x/TraceCarbon/discussions"
+
 [project.scripts]
 tracecarbon = "tracecarbon.cli:main"
+
+[tool.hatch.build]
+# The release workflow builds the React UI into this ignored package directory before
+# `python -m build`, so the wheel and sdist ship with a working bundled UI.
+artifacts = ["packages/tracecarbon/src/tracecarbon/webui"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["packages/tracecarbon/src/tracecarbon"]

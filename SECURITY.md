@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-TraceCarbon is pre-1.0; only the latest `main` is supported with security fixes.
+TraceCarbon is pre-1.0; security fixes target the latest published release and `main`.
 
 ## Threat model in one paragraph
 

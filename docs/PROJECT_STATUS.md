@@ -33,7 +33,7 @@ below are copied from real runs, not projections.
 | 3 — Deterministic core | Done | Units, schemas, redaction-aware OTLP decoding, correlation, versioned allocation policy registry (`concurrent-equal-share/v1` default + `cpu-time-weighted/v1`) with conservation, SCI engine with hashing and Markdown export | Unit + integration tests in `tests/`; deterministic fixtures only |
 | 4 — End-to-end integration | Done (local processes, Compose and CI Compose smoke test) | SQLite storage with migration v3 (v2 adds current-state `allocation_unattributed` backfilled from run history; v3 adds append-only `allocation_history` backfilled from current shares), six working adapters + synthetic generator + two honestly listed planned adapters, Kepler and Scaphandre HTTP snapshot fetchers (CLI `fetch kepler` / `fetch scaphandre`, `POST /api/v1/fetch/kepler` / `POST /api/v1/fetch/scaphandre`), import API/CLI, OTLP receiver (protobuf/JSON, optional gzip), instrumented demo service, Collector config, Compose stack, one-shot feeder (now also stores a synthetic SCI report), served web UI. Every adapter's `sample_command` is tested to import with its own id | The complete pipeline ran as **local processes**, as the **Docker Compose** stack (local), and in the CI `docker` job's **Compose smoke test** on GitHub's Ubuntu runner with the real Collector forwarding gzip-compressed OTLP. The local run exposed and fixed two integration bugs (see §3). Real CodeCarbon 3.3.3 and PowerJoular 2.0.0 output was also imported, and the Kepler fetcher was run against a real Prometheus 3.17.0 (see *Real-world validation* in §3), which exposed and fixed a CodeCarbon timestamp-offset trap and a PowerJoular sentinel-row bug. The Collector config uses the 0.167.0 exporter-level batching replacement for the deprecated `batch` processor |
 | 5 — UI | Done | React 19 + TypeScript + Vite app in `apps/web`: Overview, Service explorer, Traces, Trace detail, Measurements, SCI workspace, Integrations. "Evidence ledger" design system, local fonts, responsive, reduced-motion, keyboard skip link, axe checks. Measurement detail shows series coverage gaps and clickable correlated traces | Lint, typecheck, Vitest, build, `npm audit` and Playwright+axe e2e passed on Edge, Playwright Chromium and Playwright Firefox (the last two both locally and in CI against the Compose stack); 22 screenshots in `docs/screenshots/`, 44 per Chromium+Firefox run |
-| 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](SECURITY.md), [docs/SECURITY.md](docs/SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows. The explicitly invoked Kepler and Scaphandre fetchers are the only outbound HTTP clients in the package: no redirects, no URL credentials, bounded timeout and response size (see §7) |
+| 6 — Hardening | Done | Threat model, CSP middleware, import body cap and decoded OTLP body cap (`TRACECARBON_MAX_IMPORT_BYTES`, `TRACECARBON_MAX_OTLP_BYTES`), bounded gzip decompression, attribute allow-lists and sensitive-key dropping, configurable redaction (`TRACECARBON_REDACT_PATTERNS`, `TRACECARBON_EXTRA_SPAN_ATTRIBUTES`), request-scoped DB access, CSP and body-cap tests, input validation, error paths, UI accessibility test, retention/deletion and measurement-agent least-privilege docs | [SECURITY.md](../SECURITY.md), [docs/SECURITY.md](SECURITY.md). CSP applies to everything except `/docs`, `/redoc`, `/openapi.json`. Environment changes require a restart and are not applied retroactively to stored rows. The explicitly invoked Kepler and Scaphandre fetchers are the only outbound HTTP clients in the package: no redirects, no URL credentials, bounded timeout and response size (see §7) |
 | 7 — OSS release preparation | Done | README (including Architecture, API and Roadmap), LICENSE, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, CHANGELOG, 14 docs, bug/feature/integration-proposal issue templates, PR template, Dependabot (with ignore rules for TypeScript majors and Python base-image majors), CI (lint, format check, Python matrix, web, Trivy image scan, Compose smoke test, browser e2e on Chromium and Firefox against the Compose stack, dependency review) and release workflows, `.env.example`, clean-wheel install check, public GitHub repository with vulnerability alerts, Dependabot security updates and secret scanning + push protection enabled | CI green on `main` (latest run `52498285690`; earlier `52482514976`, `52474826502`, `52467634059`, `52469021495`, `52470483565`, `52471234247`, `52471755723`) and on merged PRs #9–#12, each including dependency review. The Docker job now also runs the full Compose stack on the runner and the browser e2e check against it (§3). The first CI run exposed two failures that were fixed (see §3) |
 
 ## 3. Commands actually run (final pass)
@@ -611,8 +611,9 @@ and `/v1/*`, plus Compose/Collector/feeder/health-check forwarding. Executed:
   banner reports that bearer-token authentication is enabled without printing the token;
 * GitHub Actions run `52714256098` (commit `2d22409`): all six jobs green, Dependency review
   skipped on push;
-* not changed: the React UI has no token prompt, so its API calls receive `401` in token
-  mode unless a reverse proxy injects the header; unauthenticated mode is unchanged.
+* not changed at that pass: the React UI had no token prompt then, so its API calls received
+  `401` in token mode unless a reverse proxy injected the header; the later sidebar token
+  control (ADR-019) supersedes this and unauthenticated mode is unchanged.
 
 ### v0.2 multi-window allocation breakdown pass (2026-12-30)
 
@@ -1006,3 +1007,51 @@ BTF (blocked on this WSL2 machine); optional WebKit/Safari browser coverage; dec
 a scheduled retention wrapper or web UI for allocation run history is worth adding.
 Documentation-only updates are not a task; each change ships with tests, an updated
 CHANGELOG entry and a green CI run recorded here.
+
+## 10. v0.2.0 distribution and release-readiness pass (2027-01-01)
+
+This pass implements the open-source readiness and discoverability audit findings so the
+project is installable and understandable without reading the repository depth-first.
+
+Implemented:
+
+* Distribution renamed to `tracecarbon-otel` at version `0.2.0` (import package and CLI
+  remain `tracecarbon`; the plain `tracecarbon` name on PyPI is an unrelated project).
+  `ENGINE_VERSION`, `apps/web/package.json` and the UI fallback version match. Project URLs
+  and classifiers added to `pyproject.toml`.
+* The release workflow builds `apps/web`, copies the build into the ignored
+  `packages/tracecarbon/src/tracecarbon/webui`, builds the wheel and sdist, and asserts
+  the wheel contains `tracecarbon/webui/index.html`. `tracecarbon serve` prefers a local
+  `apps/web/dist` and otherwise serves the bundled UI.
+* Release workflow publishes `ghcr.io/gaurav09x/tracecarbon` (`<version>`, `sha-<short>`,
+  `latest`), publishes a non-draft, latest GitHub release, and has an opt-in PyPI trusted
+  publishing job (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment `pypi`, OIDC
+  `id-token: write`, no stored token). PyPI publication still requires the one-time
+  publisher setup in `docs/RELEASE.md`.
+* Discoverability: standalone GitHub Pages landing page (`docs/index.html`,
+  `docs/.nojekyll`) with the release-wheel and GHCR instructions, honest verified/open
+  lists and contribution paths; `docs/RELEASE.md`; `docs/OUTREACH.md`; POSIX setup
+  commands in `docs/DEVELOPMENT.md` and `CONTRIBUTING.md`; corrected issue-template URLs
+  for this repository; stale "UI has no token prompt" statements in `docs/PROJECT_STATUS.md`
+  and `.env.example` corrected; broken `docs/SECURITY.md` link in this file fixed.
+* Tests added: packaging/version/URL/issue-template metadata checks, broken relative
+  Markdown link check across root and `docs/` Markdown, landing-page asset check, and CLI
+  bundled-UI fallback resolution tests.
+
+Local commands executed on 2027-01-01 (Windows, Python 3.11.9, Node 26.13.0):
+
+| Command | Result |
+|---|---|
+| `python -m pytest -q --cov=tracecarbon --cov-report=term --cov-precision=2` | **349 passed**, 1 warning, **96.09 %** coverage |
+| `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean |
+| `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`49 files already formatted`) |
+| `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 26 source files` |
+| `npm run lint`, `npm run typecheck`, `npm audit --audit-level=high` (`apps/web`) | Clean, clean, `found 0 vulnerabilities` |
+| `npm test -- --run` (`apps/web`, run alone) | 24 passed (2 files) |
+| `npm run build` (`apps/web`) | Succeeded; `dist/` built |
+| `python -m build` after copying `apps/web/dist` into `packages/tracecarbon/src/tracecarbon/webui` | Built `tracecarbon_otel-0.2.0-py3-none-any.whl` (612,000 bytes) and `tracecarbon_otel-0.2.0.tar.gz` (9,193,940 bytes); wheel has 70 entries including 39 `webui/` files and `webui/index.html`; sdist also contains 39 `webui/` files including `index.html` |
+| Clean-venv install of `dist/tracecarbon_otel-0.2.0-py3-none-any.whl[api,demo]` | `importlib.metadata.version("tracecarbon-otel")` = `0.2.0`; `demo seed` populated 5,602 spans; `serve` from an empty working directory reported `UI served from ...site-packages\\tracecarbon\\webui`; `GET /api/v1/health` = `ok` / version `0.2.0`; `GET /` = `200` containing `TraceCarbon` |
+
+Release verification (tag `v0.2.0`, release workflow, GHCR pull, Pages, issue URLs and
+starter issues) is recorded below after it was actually run. PyPI publication is not
+claimed until the one-time trusted-publisher setup exists.

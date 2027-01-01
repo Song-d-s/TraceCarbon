@@ -12,6 +12,7 @@ dist/
 build/
 node_modules/
 apps/web/dist/
+packages/tracecarbon/src/tracecarbon/webui/
 data/
 *.db
 *.sqlite3

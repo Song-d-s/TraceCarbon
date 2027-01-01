@@ -6,7 +6,7 @@ details behind those statements and the reasoning for the alpha threat model.
 
 ## Threat model
 
-| Asset | Risk | Mitigation in v0.1.0 |
+| Asset | Risk | Mitigation in the v0.2 line |
 |---|---|---|
 | Span attributes may contain secrets or personal data | Stored in SQLite and rendered in UI | Allow-list by key for span and resource attributes; sensitive-key patterns always dropped; strings truncated to 512 chars; UI renders as text only |
 | API reachable from other machines | No authentication by default | Default bind `127.0.0.1`; optional shared bearer token (`TRACECARBON_API_TOKEN`) on `/api/*` and `/v1/*` with constant-time comparison; documented need for TLS and authenticating reverse proxy if exposed |

@@ -6,8 +6,24 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
+* **Distribution, discoverability and release readiness (v0.2).** The Python distribution
+  is now `tracecarbon-otel` (the import package and CLI stay `tracecarbon`; the plain
+  `tracecarbon` name on PyPI is an unrelated project). The release workflow builds the
+  React UI before packaging, copies it into the ignored
+  `packages/tracecarbon/src/tracecarbon/webui` directory, verifies the wheel contains
+  `tracecarbon/webui/index.html`, and `tracecarbon serve` falls back to that bundled UI when
+  no local `apps/web/dist` exists. The release workflow also publishes
+  `ghcr.io/gaurav09x/tracecarbon` (`<version>`, `sha-<short>`, `latest`), publishes a
+  non-draft GitHub release, and includes a gated PyPI trusted-publishing job
+  (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment `pypi`) with no stored token. Adds a
+  standalone landing page (`docs/index.html` with `docs/.nojekyll`) for GitHub Pages,
+  `docs/RELEASE.md`, `docs/OUTREACH.md`, POSIX setup commands, corrected issue-template
+  links, project URLs and classifiers in `pyproject.toml`, and packaging/docs-hygiene tests
+  (including broken relative Markdown link detection and bundled-UI resolution).
 * **Archived per-run allocation shares and per-run CSV exports (v0.2).** SQLite migration
   v3 adds append-only `allocation_history` (same columns and full `AllocationRecord`
   payload as `allocations`, indexed by run/observation/trace/span/service), backfilled

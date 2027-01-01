@@ -1,0 +1,47 @@
+"""Packaging and discoverability metadata must stay in step with the package."""
+
+import re
+import tomllib
+from pathlib import Path
+
+from tracecarbon import ENGINE_VERSION, __version__
+
+ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = "https://github.com/gaurav09x/TraceCarbon"
+
+
+def _project() -> dict:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+
+def test_distribution_name_version_and_engine_version():
+    project = _project()
+    assert project["name"] == "tracecarbon-otel"
+    assert project["version"] == __version__ == "0.2.0"
+    assert ENGINE_VERSION == "tracecarbon-core/0.2.0"
+
+
+def test_project_urls_point_at_the_public_project():
+    urls = _project()["urls"]
+    assert urls["Repository"] == REPOSITORY
+    assert urls["Issues"] == f"{REPOSITORY}/issues"
+    assert urls["Changelog"] == f"{REPOSITORY}/blob/main/CHANGELOG.md"
+    assert urls["Homepage"] == "https://gaurav09x.github.io/TraceCarbon/"
+
+
+def test_issue_template_links_stay_in_this_repository():
+    config = (ROOT / ".github" / "ISSUE_TEMPLATE" / "config.yml").read_text(encoding="utf-8")
+    assert "github.com/tracecarbon/tracecarbon" not in config
+    assert f"{REPOSITORY}/security/advisories/new" in config
+    assert f"{REPOSITORY}/discussions" in config
+
+
+def test_landing_page_assets_and_pages_marker_exist():
+    docs = ROOT / "docs"
+    assert (docs / "index.html").is_file()
+    assert (docs / ".nojekyll").is_file()
+    html = (docs / "index.html").read_text(encoding="utf-8")
+    assert "ghcr.io/gaurav09x/tracecarbon:0.2.0" in html
+    assert "releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl" in html
+    for screenshot in re.findall(r'src="(screenshots/[^"]+)"', html):
+        assert (docs / screenshot).is_file(), screenshot

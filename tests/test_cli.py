@@ -1,10 +1,12 @@
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
+import tracecarbon.cli as cli
 from tracecarbon import __version__
-from tracecarbon.cli import main
+from tracecarbon.cli import _default_web_dir, main
 
 CODECARBON = (
     "timestamp,project_name,run_id,duration,emissions,energy_consumed,cpu_energy,gpu_energy,ram_energy,tracking_mode\n"
@@ -421,3 +423,33 @@ def test_invalid_datetime_is_reported(tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         run_cli(capsys, "correlate", "--db", str(tmp_path / "x.db"), "--start", "yesterday")
     assert "ISO-8601" in str(exc.value)
+
+
+def test_default_web_dir_prefers_a_local_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    local = tmp_path / "apps" / "web" / "dist"
+    local.mkdir(parents=True)
+    (local / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    fake_package = tmp_path / "package"
+    (fake_package / "webui").mkdir(parents=True)
+    (fake_package / "webui" / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "__file__", str(fake_package / "cli.py"))
+    assert _default_web_dir() == local
+
+
+def test_default_web_dir_falls_back_to_bundled_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    package = tmp_path / "package"
+    bundled = package / "webui"
+    bundled.mkdir(parents=True)
+    (bundled / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "__file__", str(package / "cli.py"))
+    assert _default_web_dir() == bundled
+
+
+def test_default_web_dir_none_when_no_index_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "__file__", str(package / "cli.py"))
+    assert _default_web_dir() is None

@@ -1,11 +1,13 @@
 # TraceCarbon
 
 [![CI](https://github.com/gaurav09x/TraceCarbon/actions/workflows/ci.yml/badge.svg)](https://github.com/gaurav09x/TraceCarbon/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/gaurav09x/TraceCarbon?include_prereleases&sort=semver)](https://github.com/gaurav09x/TraceCarbon/releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Website](https://img.shields.io/badge/website-gaurav09x.github.io%2FTraceCarbon-22c55e)](https://gaurav09x.github.io/TraceCarbon/)
 
 **Connect OpenTelemetry traces with transparent energy measurements, attribute them with an explicit policy, and calculate SCI from inputs you can defend.**
 
-> **Status: v0.1.0 alpha.** TraceCarbon is an evidence ledger, not a certified product. It does
+> **Status: v0.2.0 alpha.** TraceCarbon is an evidence ledger, not a certified product. It does
 > not claim certification or compliance with ISO/IEC 21031:2024. See
 > [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for exactly what was verified, what was
 > not, and what is deliberately out of scope.
@@ -64,7 +66,29 @@ Measurement exports ──CLI import / POST /import ─────┤──▶ 
 Full component boundaries, trust boundaries and data flow are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Quick start (local, Python 3.11+)
+## Install
+
+TraceCarbon is distributed as **`tracecarbon-otel`**. The import package and CLI are both
+`tracecarbon`, but the plain `tracecarbon` name on PyPI belongs to an unrelated project, so
+the distribution uses a qualified name. The release wheel bundles the built React UI, so a
+single install gives you the CLI, API, OTLP receiver and web interface.
+
+### Release wheel (recommended, Python 3.11+)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo] @ https://github.com/gaurav09x/TraceCarbon/releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl"
+.\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
+.\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
+```
+
+The release workflow is also wired for PyPI trusted publishing as `tracecarbon-otel`; until
+the one-time PyPI publisher is enabled (see [docs/RELEASE.md](docs/RELEASE.md)), use the
+release wheel URL above. On Linux/macOS the same steps use `.venv/bin/python` and
+`.venv/bin/tracecarbon`. The wheel's bundled UI is the same build attached to the release as
+`tracecarbon-web-v0.2.0.tar.gz`.
+
+### From source (for contributors)
 
 ```powershell
 python -m venv .venv
@@ -78,8 +102,9 @@ seeded dataset (three services, ~5.6k spans, eight observations, one allocation 
 SCI reports) is **synthetic** and is marked as such in the sidebar, the overview, every
 affected table and every export. It is not a measurement of any real system.
 
-The web UI is a separate Vite app; `tracecarbon serve` mounts `apps/web/dist` if it exists.
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for building it (`cd apps/web; npm install;
+The web UI is a separate Vite app from source; `tracecarbon serve` mounts `apps/web/dist` if
+it exists, then falls back to the UI bundled in the wheel. See
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for building it (`cd apps/web; npm install;
 npm run build`), running tests and browser checks.
 
 ## Screens
@@ -343,6 +368,15 @@ so every screen has data on a fresh database.
 docker compose up --build
 ```
 
+Prebuilt images are published to GitHub Container Registry on every release (version,
+`sha-<short>` and `latest` tags):
+
+```powershell
+docker pull ghcr.io/gaurav09x/tracecarbon:0.2.0
+docker run --rm -v tracecarbon-data:/data ghcr.io/gaurav09x/tracecarbon:0.2.0 tracecarbon demo seed --db /data/tracecarbon.db --reset
+docker run --rm -p 8420:8420 -v tracecarbon-data:/data ghcr.io/gaurav09x/tracecarbon:0.2.0
+```
+
 The stack was executed on 2026-12-29 with Docker Desktop: `docker build -t tracecarbon:ci .`
 succeeded, a Trivy scan of the image reported zero fixable CRITICAL/HIGH vulnerabilities,
 and `demo-measurements` exited 0 after 4 traces traversed the OpenTelemetry Collector into
@@ -414,7 +448,7 @@ ledger.
 ## Tests and quality gates
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q                 # 320 tests
+.\.venv\Scripts\python.exe -m pytest -q                 # 349 tests
 .\.venv\Scripts\python.exe -m ruff check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m ruff format --check packages tests apps/demo-service deploy/demo-measurements
 .\.venv\Scripts\python.exe -m mypy packages/tracecarbon/src
@@ -449,7 +483,7 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 - [Research](docs/RESEARCH.md) · [Competitor analysis](docs/COMPETITOR_ANALYSIS.md) · [Standards and compatibility](docs/STANDARDS_AND_COMPATIBILITY.md) · [Product differentiation](docs/PRODUCT_DIFFERENTIATION.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Data model](docs/DATA_MODEL.md) · [Technical decisions (ADRs)](docs/TECHNICAL_DECISIONS.md)
 - [Measurement and attribution](docs/MEASUREMENT_AND_ATTRIBUTION.md) · [SCI methodology](docs/SCI_METHODOLOGY.md)
-- [Security notes](docs/SECURITY.md) · [Development guide](docs/DEVELOPMENT.md) · [Examples](docs/EXAMPLES.md) · [Skills and tooling](docs/SKILLS_AND_TOOLING.md)
+- [Security notes](docs/SECURITY.md) ? [Development guide](docs/DEVELOPMENT.md) ? [Release guide](docs/RELEASE.md) ? [Examples](docs/EXAMPLES.md) ? [Launch kit](docs/OUTREACH.md) ? [Skills and tooling](docs/SKILLS_AND_TOOLING.md)
 
 ## Known limitations (short list)
 
@@ -518,31 +552,28 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Now (v0.1.x / v0.2):** browser e2e runs in CI against the Compose stack in Chromium
-  and Firefox, and locally on Edge. Scaphandre Prometheus-snapshot and JSON-export adapters
-  and Kepler and Scaphandre Prometheus fetchers are available. The
-  versioned allocation policy registry ships `concurrent-equal-share/v1` (default) and
-  `cpu-time-weighted/v1` with API listing and CLI/API selection; per-service multi-window
-  allocation breakdown (`tracecarbon allocations`, `GET /api/v1/allocations/by-service`)
-  with policy provenance, unattributed energy and explicit unallocated observations;
-  optional single-token bearer authentication for `/api/*` and `/v1/*`
-  (`TRACECARBON_API_TOKEN`, constant-time check, forwarded by the Compose stack);
-  deterministic CSV exports of observations, allocation shares and unattributed slices
-  (CLI + API), including per-run exports of archived shares via `--run-id` / `?run_id=`
-  and `GET /api/v1/allocations/runs/{run_id}`; operator retention via `tracecarbon prune --older-than` (dry-run, per-table
-  counts, orphan cleanup, optional `--vacuum`); web UI allocation-policy selector on trace
-  detail, read-only by-service/multi-window breakdown on Services, explicit Kepler fetch
-  form on Integrations, a Scaphandre Prometheus fetch form and a sidebar API token control
-  (memory + `sessionStorage`, `401` prompt).
-* **Next (v0.2):** harden and document the v0.2 line from real usage; live validation of
-  Scaphandre and Kepler on a Linux host with RAPL/powercap and BTF.
+* **Shipped in v0.2.0:** release wheel with the web UI bundled, GitHub release assets,
+  GHCR container image and a PyPI trusted-publishing workflow ready for the one-time PyPI
+  setup; landing page on GitHub Pages; browser e2e in CI against the Compose stack in
+  Chromium and Firefox; Scaphandre Prometheus-snapshot/JSON adapters and Kepler/Scaphandre
+  Prometheus fetchers; versioned allocation policies (`concurrent-equal-share/v1`,
+  `cpu-time-weighted/v1`); per-service multi-window allocation breakdown; optional
+  bearer-token authentication and sidebar token control; deterministic CSV exports and
+  per-run allocation history; operator retention via `tracecarbon prune`.
+* **Next (v0.2.x / v0.3):** live validation of Scaphandre and Kepler on a Linux host with
+  RAPL/powercap and BTF; web UI for allocation run history; scheduled retention example;
+  POSIX shell walkthroughs; harden from real user feedback.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
-  status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
-  separate from measurement evidence.
+  status; Collector-side sampling provenance; optional cross-run time-series exports and
+  cloud-bill reconciliation import kept separate from measurement evidence.
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). New
+contributors can start from the
+[`good first issue`](https://github.com/gaurav09x/TraceCarbon/labels/good%20first%20issue)
+and [`help wanted`](https://github.com/gaurav09x/TraceCarbon/labels/help%20wanted) labels,
+or open a [Discussion](https://github.com/gaurav09x/TraceCarbon/discussions). Report
 security issues privately as described in [SECURITY.md](SECURITY.md).
 
 Apache-2.0. See [LICENSE](LICENSE).

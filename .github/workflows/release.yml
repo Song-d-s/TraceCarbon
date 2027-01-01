@@ -5,30 +5,12 @@ on:
     tags: ["v*.*.*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-python:
-    name: Build Python distributions
+    name: Build Python distributions and web UI
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-      - run: python -m pip install build
-      - run: python -m build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: python-dist
-          path: dist/*
-
-  build-web:
-    name: Build web UI
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -36,21 +18,77 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci
-      - run: npm run build
-      - name: Package web build
+      - name: Build web UI
+        working-directory: apps/web
         run: |
-          cd dist
-          tar -czf ../../../tracecarbon-web-${{ github.ref_name }}.tar.gz .
+          npm ci
+          npm run build
+      - name: Package web UI
+        run: |
+          tar -czf "tracecarbon-web-${GITHUB_REF_NAME}.tar.gz" -C apps/web/dist .
+      - name: Bundle web UI into the Python package
+        run: |
+          mkdir -p packages/tracecarbon/src/tracecarbon/webui
+          cp -R apps/web/dist/. packages/tracecarbon/src/tracecarbon/webui/
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: python -m pip install build
+      - run: python -m build
+      - name: Verify wheel bundles the web UI
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+
+          wheels = sorted(Path("dist").glob("*.whl"))
+          assert len(wheels) == 1, wheels
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+          assert any(name.endswith("tracecarbon/webui/index.html") for name in names), names[:20]
+          print("wheel bundles UI:", wheels[0].name)
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: dist/*
       - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: tracecarbon-web-*.tar.gz
 
+  container:
+    name: Publish container image to GHCR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image
+        env:
+          IMAGE: ghcr.io/gaurav09x/tracecarbon
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA="sha-${GITHUB_SHA::7}"
+          docker build -t "$IMAGE:$VERSION" -t "$IMAGE:$SHA" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:$SHA"
+          docker push "$IMAGE:latest"
+
   github-release:
     name: Publish GitHub release
-    needs: [build-python, build-web]
+    needs: [build-python]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -66,4 +104,28 @@ jobs:
           generate_release_notes: true
           files: release/*
           body_path: CHANGELOG.md
-          draft: true
+          draft: false
+          prerelease: false
+          make_latest: true
+
+  publish-pypi:
+    name: Publish to PyPI (trusted publishing)
+    # Enable after the one-time PyPI pending-publisher setup documented in docs/RELEASE.md:
+    # set the repository variable PYPI_PUBLISH_ENABLED=true.
+    if: vars.PYPI_PUBLISH_ENABLED == 'true'
+    needs: [build-python]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/tracecarbon-otel
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

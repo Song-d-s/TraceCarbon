@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TraceCarbon - evidence for energy and carbon behind OpenTelemetry traces</title>
+  <meta name="description" content="TraceCarbon connects OpenTelemetry traces with transparent energy measurements, explicit allocation policies and SCI drafts you can defend. Apache-2.0, local-first.">
+  <meta property="og:title" content="TraceCarbon - trace the energy. Keep the proof.">
+  <meta property="og:description" content="Connect OpenTelemetry traces with transparent energy evidence, explicit allocation and SCI drafts that show their work.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://gaurav09x.github.io/TraceCarbon/">
+  <meta property="og:image" content="https://gaurav09x.github.io/TraceCarbon/screenshots/desktop-overview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {
+      --bg: #0b1220;
+      --bg-deep: #070c16;
+      --surface: #0f1829;
+      --card: #121d31;
+      --line: #223049;
+      --line-soft: rgba(148, 163, 184, 0.14);
+      --fg: #f1f5f9;
+      --fg-soft: #cbd5e1;
+      --muted: #94a3b8;
+      --faint: #7c8da6;
+      --accent: #22c55e;
+      --accent-bright: #4ade80;
+      --accent-ink: #04220f;
+      --allocated: #38bdf8;
+      --estimated: #fbbf24;
+      --synthetic: #f472b6;
+      --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --max: 1160px;
+      --radius: 4px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background:
+        linear-gradient(var(--line-soft) 1px, transparent 1px) 0 0 / 100% 88px,
+        radial-gradient(1000px 520px at 78% -10%, rgba(34, 197, 94, 0.11), transparent 70%),
+        var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent-bright); text-decoration: none; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    a:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent-bright);
+      outline-offset: 3px;
+    }
+
+    code, pre, .mono { font-family: var(--mono); }
+
+    .wrap {
+      width: min(100% - 40px, var(--max));
+      margin: 0 auto;
+    }
+
+    .skip {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--accent);
+      color: var(--accent-ink);
+      padding: 10px 14px;
+      z-index: 10;
+    }
+    .skip:focus { left: 12px; top: 12px; }
+
+    header.site {
+      border-bottom: 1px solid var(--line);
+      background: rgba(7, 12, 22, 0.82);
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      backdrop-filter: blur(10px);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      min-height: 64px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--fg);
+      font-weight: 650;
+      letter-spacing: 0.01em;
+      text-decoration: none;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      border: 1px solid var(--accent);
+      display: grid;
+      place-items: center;
+      color: var(--accent-bright);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1;
+      border-radius: 3px;
+      box-shadow: inset 0 0 0 3px rgba(34, 197, 94, 0.08);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 20px;
+      font-size: 14px;
+    }
+    .nav-links a { color: var(--fg-soft); }
+    .nav-links a:hover { color: var(--fg); }
+    .nav-links .nav-cta {
+      color: var(--accent-ink);
+      background: var(--accent);
+      padding: 7px 12px;
+      border-radius: 3px;
+      font-weight: 600;
+    }
+    .nav-links .nav-cta:hover { background: var(--accent-bright); text-decoration: none; }
+
+    main { overflow: hidden; }
+
+    .hero { padding: 86px 0 64px; }
+    .eyebrow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    .eyebrow .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.12);
+    }
+    .eyebrow .alpha { color: var(--estimated); }
+
+    h1, h2, h3 { line-height: 1.12; letter-spacing: -0.02em; margin: 0; }
+    h1 {
+      font-size: clamp(38px, 6vw, 70px);
+      font-weight: 640;
+      max-width: 860px;
+    }
+    h1 .quiet { color: var(--muted); font-weight: 420; }
+    h2 { font-size: clamp(28px, 3.4vw, 42px); font-weight: 600; }
+    h3 { font-size: 18px; font-weight: 620; letter-spacing: -0.01em; }
+    p { margin: 0; }
+
+    .lede {
+      margin-top: 24px;
+      max-width: 720px;
+      color: var(--fg-soft);
+      font-size: clamp(17px, 1.7vw, 20px);
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 32px;
+    }
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 10px 16px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+      background: var(--surface);
+      color: var(--fg);
+      font-weight: 600;
+      font-size: 14px;
+      text-decoration: none;
+    }
+    .button:hover { border-color: var(--accent); text-decoration: none; }
+    .button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+    .button.primary:hover { background: var(--accent-bright); }
+
+    .status-line {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      margin-top: 26px;
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 44px;
+      align-items: center;
+    }
+    .evidence-panel {
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(27, 35, 54, 0.72), rgba(15, 24, 41, 0.92));
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: 0 24px 60px -36px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+    .panel-label {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .evidence-row {
+      display: grid;
+      grid-template-columns: 108px minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px 0;
+      border-top: 1px solid var(--line-soft);
+      align-items: start;
+    }
+    .evidence-row:first-of-type { border-top: 0; padding-top: 0; }
+    .tag {
+      display: inline-block;
+      width: fit-content;
+      padding: 3px 7px;
+      border: 1px solid currentColor;
+      border-radius: 2px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .tag.measured { color: var(--accent-bright); background: rgba(34, 197, 94, 0.08); }
+    .tag.allocated { color: var(--allocated); background: rgba(56, 189, 248, 0.08); }
+    .tag.estimated { color: var(--estimated); background: rgba(251, 191, 36, 0.08); }
+    .tag.incomplete { color: var(--synthetic); background: rgba(244, 114, 182, 0.08); }
+    .evidence-row p { color: var(--fg-soft); font-size: 14px; }
+    .evidence-row small {
+      display: block;
+      margin-top: 4px;
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .panel-note {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      color: var(--faint);
+      font-size: 12px;
+    }
+
+    section { padding: 72px 0; border-top: 1px solid var(--line); }
+    .section-head {
+      display: grid;
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      gap: 32px 64px;
+      align-items: end;
+      margin-bottom: 34px;
+    }
+    .kicker {
+      margin-bottom: 12px;
+      color: var(--accent-bright);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+    .section-head p { color: var(--fg-soft); max-width: 640px; }
+
+    .shot-frame {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 8px;
+      box-shadow: 0 30px 70px -45px rgba(0, 0, 0, 0.95);
+    }
+    .shot-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 2px;
+    }
+    .shot-crop {
+      aspect-ratio: 16 / 10;
+      overflow: hidden;
+      border-radius: 2px;
+      background: var(--bg-deep);
+    }
+    .shot-crop img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+    }
+    .shot-caption {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 4px 2px;
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .shot-caption span:last-child { color: var(--synthetic); }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .card {
+      border: 1px solid var(--line);
+      background: rgba(18, 29, 49, 0.78);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+    .card .num {
+      display: block;
+      margin-bottom: 26px;
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+    }
+    .card h3 { margin-bottom: 10px; }
+    .card p { color: var(--muted); font-size: 14px; }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: rgba(18, 29, 49, 0.6);
+    }
+    .step {
+      padding: 22px;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+    .step:last-child { border-right: 0; }
+    .step .step-label {
+      display: block;
+      margin-bottom: 16px;
+      color: var(--accent-bright);
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .step h3 { margin-bottom: 8px; font-size: 16px; }
+    .step p { color: var(--muted); font-size: 13.5px; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border-top: 1px solid var(--line);
+    }
+    .list li {
+      display: grid;
+      grid-template-columns: 22px minmax(0, 1fr);
+      gap: 10px;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--line-soft);
+      color: var(--fg-soft);
+      font-size: 14.5px;
+    }
+    .list .mark { color: var(--accent-bright); font-family: var(--mono); font-size: 13px; }
+    .list.open .mark { color: var(--estimated); }
+    .list strong { color: var(--fg); font-weight: 600; }
+
+    .terminal {
+      border: 1px solid var(--line);
+      background: var(--bg-deep);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .terminal-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      color: var(--faint);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .terminal pre {
+      margin: 0;
+      padding: 18px 16px;
+      overflow-x: auto;
+      color: var(--fg-soft);
+      font-size: 12.5px;
+      line-height: 1.75;
+      tab-size: 2;
+    }
+    .terminal .prompt { color: var(--accent-bright); }
+    .terminal .comment { color: var(--faint); }
+
+    .install-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 18px;
+      margin-top: 26px;
+    }
+    .install-card h3 { margin-bottom: 6px; font-size: 15px; }
+    .install-card p { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+    .install-card .terminal pre { font-size: 12px; }
+    .install-card .terminal { height: calc(100% - 50px); }
+
+    .caveat {
+      margin-top: 20px;
+      padding: 16px 18px;
+      border-left: 2px solid var(--estimated);
+      background: rgba(251, 191, 36, 0.06);
+      color: var(--fg-soft);
+      font-size: 14px;
+    }
+    .caveat strong { color: var(--fg); }
+
+    .release-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 24px;
+    }
+
+    footer {
+      padding: 34px 0 46px;
+      border-top: 1px solid var(--line);
+      color: var(--faint);
+      font-size: 13px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 16px 32px;
+    }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+    .footer-links a { color: var(--muted); }
+
+    @media (max-width: 900px) {
+      .hero-grid, .section-head, .two-col { grid-template-columns: 1fr; }
+      .grid-3 { grid-template-columns: 1fr; }
+      .steps { grid-template-columns: 1fr 1fr; }
+      .step:nth-child(2) { border-right: 0; }
+      .step:nth-child(1), .step:nth-child(2) { border-bottom: 1px solid var(--line); }
+      .install-grid { grid-template-columns: 1fr; }
+      .hero { padding-top: 58px; }
+    }
+
+    @media (max-width: 620px) {
+      .wrap { width: min(100% - 28px, var(--max)); }
+      .nav { align-items: flex-start; padding: 12px 0; }
+      .nav-links { gap: 6px 12px; font-size: 13px; justify-content: flex-end; }
+      .nav-links .nav-cta { display: none; }
+      .hero { padding: 44px 0 42px; }
+      section { padding: 52px 0; }
+      .steps { grid-template-columns: 1fr; }
+      .step { border-right: 0; border-bottom: 1px solid var(--line); }
+      .step:last-child { border-bottom: 0; }
+      .evidence-row { grid-template-columns: 1fr; gap: 6px; }
+      .status-line { font-size: 11px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site">
+    <div class="wrap nav" aria-label="Primary">
+      <a class="brand" href="#main" aria-label="TraceCarbon home">
+        <span class="brand-mark" aria-hidden="true">TC</span>
+        <span>TraceCarbon</span>
+      </a>
+      <nav class="nav-links" aria-label="Sections and external links">
+        <a href="#how">How it works</a>
+        <a href="#evidence">Evidence rules</a>
+        <a href="#verified">What is verified</a>
+        <a href="https://github.com/gaurav09x/TraceCarbon#readme">Docs</a>
+        <a class="nav-cta" href="https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0">v0.2.0 release</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div>
+          <p class="eyebrow"><span class="dot" aria-hidden="true"></span> v0.2.0 <span class="alpha">alpha</span> · Apache-2.0 · local-first</p>
+          <h1 id="hero-title">Trace the energy.<br><span class="quiet">Keep the proof.</span></h1>
+          <p class="lede">OpenTelemetry tells you which request was slow. TraceCarbon connects those traces to transparent energy measurements, attributes them with an explicit policy, and calculates SCI drafts from inputs you can defend.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#install">Install v0.2.0</a>
+            <a class="button" href="https://github.com/gaurav09x/TraceCarbon">View source on GitHub</a>
+            <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/PROJECT_STATUS.md">Verification record</a>
+          </div>
+          <p class="status-line">
+            <span>Python 3.11+</span>
+            <span>Docker / GHCR</span>
+            <span>OTLP/HTTP + REST</span>
+            <span>SQLite ledger</span>
+          </p>
+        </div>
+
+        <aside class="evidence-panel" aria-label="How TraceCarbon labels evidence">
+          <div class="panel-label"><span>One observation</span><span>labels stay separate</span></div>
+          <div class="evidence-row">
+            <span class="tag measured">measured</span>
+            <div><p>Host power from a hardware counter or platform telemetry.</p><small>source · unit · window · method · quality</small></div>
+          </div>
+          <div class="evidence-row">
+            <span class="tag estimated">estimated</span>
+            <div><p>CodeCarbon run model or a process share derived from host power.</p><small>never relabelled as measured</small></div>
+          </div>
+          <div class="evidence-row">
+            <span class="tag allocated">allocated</span>
+            <div><p>Policy share for a span; unattributed energy stays explicit.</p><small>shares + unattributed = observation energy</small></div>
+          </div>
+          <div class="evidence-row">
+            <span class="tag incomplete">incomplete</span>
+            <div><p>SCI result is withheld when any required input is missing.</p><small>missing_inputs, not zero</small></div>
+          </div>
+          <p class="panel-note">Allocations are policy results, not measurements. TraceCarbon produces evidence and calculations, not certificates.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section aria-labelledby="gap-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">The gap</p>
+            <h2 id="gap-title">Two questions. One missing layer.</h2>
+          </div>
+          <p>Observability shows which request was slow. Energy tools show what a host, container or run consumed. Connecting them usually produces a per-request number with no defensible trail. TraceCarbon is the evidence layer in between.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="num">01 / provenance</span>
+            <h3>Where did this number come from?</h3>
+            <p>Every observation keeps its source, version, unit, time window, method, quality grade and limitations. CodeCarbon estimates never borrow the label of a measured counter.</p>
+          </article>
+          <article class="card">
+            <span class="num">02 / attribution</span>
+            <h3>Which request used it?</h3>
+            <p>Spans are correlated by identity strength then time: container, pod, host, service. Ambiguous matches are reported, not forced. Allocation policies are versioned and conserve energy.</p>
+          </article>
+          <article class="card">
+            <span class="num">03 / reporting</span>
+            <h3>What follows for SCI?</h3>
+            <p>SCI is calculated only from explicit, inspectable inputs. Missing inputs return incomplete. Reports record their method, warnings, assumptions and a deterministic SHA-256 hash.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="shot-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">The ledger</p>
+            <h2 id="shot-title">A working interface, not a mockup.</h2>
+          </div>
+          <p>The release ships the React UI bundled inside the wheel and container image: overview, traces, measurements, allocation breakdown and the SCI workspace. The dataset in these captures is synthetic and labelled as such throughout the app.</p>
+        </div>
+        <figure style="margin: 0;">
+          <div class="shot-frame">
+            <div class="shot-crop">
+              <img src="screenshots/desktop-overview.png" width="1440" height="900" alt="TraceCarbon overview showing counts of spans, observations, allocations and SCI reports, with a synthetic-data notice.">
+            </div>
+            <figcaption class="shot-caption"><span>Overview · desktop</span><span>synthetic demo data</span></figcaption>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section id="how" aria-labelledby="how-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">How it works</p>
+            <h2 id="how-title">Beside your stack, not another agent to babysit.</h2>
+          </div>
+          <p>TraceCarbon does not replace your OpenTelemetry SDK, Collector or measurement tool. It receives and imports what they already produce, then keeps the evidence trail intact.</p>
+        </div>
+        <div class="steps" role="list" aria-label="TraceCarbon pipeline">
+          <div class="step" role="listitem">
+            <span class="step-label">Ingest</span>
+            <h3>Traces and measurements</h3>
+            <p>OTLP/HTTP traces at <code>/v1/traces</code>. Import CodeCarbon CSV, PowerJoular CSV, Kepler or Scaphandre Prometheus snapshots, Scaphandre JSON exports or a documented generic JSON shape.</p>
+          </div>
+          <div class="step" role="listitem">
+            <span class="step-label">Correlate</span>
+            <h3>Identity, then time</h3>
+            <p>Container ID beats pod beats host beats service. A match that cannot be made cleanly is marked ambiguous or unmatched instead of guessed.</p>
+          </div>
+          <div class="step" role="listitem">
+            <span class="step-label">Allocate</span>
+            <h3>Versioned policies</h3>
+            <p><code>concurrent-equal-share/v1</code> or <code>cpu-time-weighted/v1</code>. Each run records its parameters, and allocated shares plus unattributed energy equal the observation.</p>
+          </div>
+          <div class="step" role="listitem">
+            <span class="step-label">Report</span>
+            <h3>SCI that shows its inputs</h3>
+            <p>Calculate and store reports, export Markdown or JSON, and export observations, allocation shares and unattributed slices as deterministic CSV.</p>
+          </div>
+        </div>
+        <div class="release-row">
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/SCI_METHODOLOGY.md">SCI methodology</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/MEASUREMENT_AND_ATTRIBUTION.md">Measurement and attribution</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="evidence" aria-labelledby="evidence-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Evidence rules</p>
+            <h2 id="evidence-title">What it will not pretend to know.</h2>
+          </div>
+          <p>These rules are enforced in the data model, the API and the UI, not just in a disclaimer. They are the reason the numbers are worth showing to someone else.</p>
+        </div>
+        <div class="two-col">
+          <ul class="list">
+            <li><span class="mark" aria-hidden="true">+</span><span><strong>Five separate layers.</strong> Raw measurement, derived metric, correlation, allocation and SCI result never collapse into one label.</span></li>
+            <li><span class="mark" aria-hidden="true">+</span><span><strong>Measured means measured.</strong> Only declared direct hardware-counter or platform-telemetry methods earn the measured class. CodeCarbon stays estimated.</span></li>
+            <li><span class="mark" aria-hidden="true">+</span><span><strong>Allocation is not measurement.</strong> A per-span share is a policy result. Unattributed energy remains visible at the observation level.</span></li>
+            <li><span class="mark" aria-hidden="true">+</span><span><strong>Missing inputs stay missing.</strong> Incomplete SCI requests return no result and list what is missing; they do not become zero.</span></li>
+            <li><span class="mark" aria-hidden="true">+</span><span><strong>Exports are reproducible.</strong> Deterministic ordering and formatting for CSV; append-only allocation history; SHA-256 report hashes.</span></li>
+            <li><span class="mark" aria-hidden="true">+</span><span><strong>Local-first by default.</strong> SQLite, no phone-home, no automatic grid calls. Optional shared bearer token for a proxied deployment.</span></li>
+          </ul>
+          <div>
+            <div class="shot-frame">
+              <div class="shot-crop">
+                <img src="screenshots/desktop-sci-result.png" width="1440" height="900" loading="lazy" alt="TraceCarbon SCI result showing inputs, the calculation and its provenance.">
+              </div>
+              <div class="shot-caption"><span>SCI workspace · calculation shown step by step</span><span>synthetic demo data</span></div>
+            </div>
+            <p class="caveat"><strong>No certification claim.</strong> TraceCarbon implements a calculation method inspired by the GSF SCI specification v1.1.0 and references ISO/IEC 21031:2024. It does not certify compliance with either. GSF SCI-for-OTel conventions are still Pre-Draft and are not used as a wire contract.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="verified" aria-labelledby="verified-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">What is verified</p>
+            <h2 id="verified-title">Proof, including the gaps.</h2>
+          </div>
+          <p>The project records what was executed, what was only reviewed and what remains open. That record is part of the product, not a footnote.</p>
+        </div>
+        <div class="two-col">
+          <div>
+            <h3 style="margin-bottom: 14px;">Verified in the repository</h3>
+            <ul class="list">
+              <li><span class="mark" aria-hidden="true">✓</span><span><strong>Automated gates.</strong> Python 3.11 and 3.12 on Ubuntu and Windows, web lint and Vitest, Docker build with Trivy scan, Compose smoke test, and Chromium/Firefox browser e2e against the live stack.</span></li>
+              <li><span class="mark" aria-hidden="true">✓</span><span><strong>Real-tool imports.</strong> CodeCarbon 3.3.3 output, PowerJoular 2.0.0 output on Windows, and Kepler/Scaphandre fetchers against a real Prometheus 3.17.0 serving synthetic test series.</span></li>
+              <li><span class="mark" aria-hidden="true">✓</span><span><strong>End-to-end Compose stack.</strong> A real OpenTelemetry Collector forwards OTLP/HTTP into TraceCarbon; the feeder drives an instrumented synthetic service and asserts stored traces, allocations and an SCI report.</span></li>
+              <li><span class="mark" aria-hidden="true">✓</span><span><strong>Deterministic core.</strong> Unit, migration, conservation, export and retention tests run without live hardware or network access.</span></li>
+            </ul>
+          </div>
+          <div>
+            <h3 style="margin-bottom: 14px;">Still open, and labelled as such</h3>
+            <ul class="list open">
+              <li><span class="mark" aria-hidden="true">!</span><span><strong>Live Kepler and Scaphandre exporters.</strong> Not yet validated on a Linux host with RAPL/powercap and BTF; the build machine is WSL2 and cannot run them. This is the main credibility gap.</span></li>
+              <li><span class="mark" aria-hidden="true">!</span><span><strong>Scope of the model.</strong> Allocation is CPU-time/energy-oriented; GPU, memory, network and embodied hardware energy are not modelled.</span></li>
+              <li><span class="mark" aria-hidden="true">!</span><span><strong>Operational hardening.</strong> No TLS, multi-user accounts, roles or built-in scheduler. Deployment beyond a trusted machine needs a reverse proxy and an explicit retention command.</span></li>
+              <li><span class="mark" aria-hidden="true">!</span><span><strong>Adoption.</strong> No user interviews or production case studies yet. The project wants trials, criticism and real traces, not applause.</span></li>
+            </ul>
+            <p class="caveat"><strong>Read the full record.</strong> <a href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/PROJECT_STATUS.md">docs/PROJECT_STATUS.md</a> lists executed commands, CI runs, known limitations and the definition-of-done checklist.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" aria-labelledby="install-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Try it</p>
+            <h2 id="install-title">From zero to a seeded ledger in four commands.</h2>
+          </div>
+          <p>The data is synthetic and labelled. Install the release wheel with the bundled UI, or pull the container image. The Python distribution is <code>tracecarbon-otel</code>; the CLI and import package are <code>tracecarbon</code>.</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-card">
+            <h3>Release wheel (Windows PowerShell)</h3>
+            <p>One install gives you the CLI, API, OTLP receiver and web UI.</p>
+            <div class="terminal">
+              <div class="terminal-head"><span>PowerShell</span><span>release v0.2.0</span></div>
+              <pre><span class="prompt">PS&gt;</span> python -m venv .venv
+<span class="prompt">PS&gt;</span> .\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo] @ https://github.com/gaurav09x/TraceCarbon/releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl"
+<span class="prompt">PS&gt;</span> .\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
+<span class="prompt">PS&gt;</span> .\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
+<span class="comment"># open http://127.0.0.1:8420 and /docs</span></pre>
+            </div>
+          </div>
+          <div class="install-card">
+            <h3>Container image</h3>
+            <p>API and UI are in the image; state lives in a named volume.</p>
+            <div class="terminal">
+              <div class="terminal-head"><span>Docker</span><span>ghcr.io/gaurav09x/tracecarbon</span></div>
+              <pre><span class="prompt">$</span> docker pull ghcr.io/gaurav09x/tracecarbon:0.2.0
+<span class="prompt">$</span> docker run --rm -v tracecarbon-data:/data \
+    ghcr.io/gaurav09x/tracecarbon:0.2.0 \
+    tracecarbon demo seed --db /data/tracecarbon.db --reset
+<span class="prompt">$</span> docker run --rm -p 8420:8420 -v tracecarbon-data:/data \
+    ghcr.io/gaurav09x/tracecarbon:0.2.0
+<span class="comment"># full evaluation stack: docker compose up --build</span></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="release-row">
+          <a class="button primary" href="https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0">Release notes and assets</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/DEVELOPMENT.md">Build from source</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/EXAMPLES.md">Examples</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/labels/good%20first%20issue">Good first issues</a>
+        </div>
+        <p class="caveat"><strong>PyPI status:</strong> the release workflow is wired for trusted publishing as <code>tracecarbon-otel</code>, but the one-time PyPI publisher setup has not been done yet. Install the release wheel above until the PyPI project is live. The plain <code>tracecarbon</code> name on PyPI is an unrelated project.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="contribute-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Contribute</p>
+            <h2 id="contribute-title">The useful work is specific.</h2>
+          </div>
+          <p>You do not need a GPU cluster to help. High-value contributions are real-world validation, adapters, operational examples and careful review of measurement claims.</p>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="num">good first issue</span>
+            <h3>Docs and examples</h3>
+            <p>POSIX walkthroughs, scheduled retention examples, a terminal demo and clearer adapter guides. Small, testable and easy to review.</p>
+          </article>
+          <article class="card">
+            <span class="num">help wanted</span>
+            <h3>Validation on real hardware</h3>
+            <p>Run Kepler and Scaphandre exporters on Linux with RAPL/powercap and BTF, share sanitized outputs and help turn them into deterministic tests.</p>
+          </article>
+          <article class="card">
+            <span class="num">feature</span>
+            <h3>Run history and analysis</h3>
+            <p>A web UI for archived allocation runs, a cross-run time-series export, or a new importer with an honest evidence mapping and fixture tests.</p>
+          </article>
+        </div>
+        <div class="release-row">
+          <a class="button primary" href="https://github.com/gaurav09x/TraceCarbon/blob/main/CONTRIBUTING.md">Contributing guide</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/discussions">Discussions</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/issues">Issues</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/SECURITY.md">Security policy</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <div>
+        <strong style="color: var(--fg-soft); font-weight: 600;">TraceCarbon</strong> · Apache-2.0 · an evidence ledger, not a certified product.
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/gaurav09x/TraceCarbon">GitHub</a>
+        <a href="https://github.com/gaurav09x/TraceCarbon/releases">Releases</a>
+        <a href="https://github.com/gaurav09x/TraceCarbon/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/PROJECT_STATUS.md">Status</a>
+        <a href="https://github.com/gaurav09x/TraceCarbon/blob/main/LICENSE">License</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
