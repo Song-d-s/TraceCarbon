@@ -5,9 +5,9 @@ Snapshot date: **2027-01-01**. Version: **0.2.0 (alpha)**. The repository is pub
 <https://github.com/gaurav09x/TraceCarbon/releases> (latest `v0.2.0`; earlier `v0.1.0`).
 GitHub Actions CI is green on `main` and on pull requests; the `v0.2.0` release workflow
 built and published the Python distributions, web UI bundle, GitHub release and GHCR
-container image (see section 10). PyPI publication is prepared but not enabled (see section
-10). The packaged distribution is `tracecarbon-otel` (import package and CLI remain
-`tracecarbon`). The landing page is <https://gaurav09x.github.io/TraceCarbon/>.
+container image, and `tracecarbon-otel` 0.2.0 is published on PyPI through trusted
+publishing (see section 10). The packaged distribution is `tracecarbon-otel` (import package
+and CLI remain `tracecarbon`). The landing page is <https://gaurav09x.github.io/TraceCarbon/>.
 
 This document records what was **actually executed** in the build environment, what was
 only written or statically reviewed, and what remains open. Counts and command outputs
@@ -1026,10 +1026,10 @@ Implemented:
   the wheel contains `tracecarbon/webui/index.html`. `tracecarbon serve` prefers a local
   `apps/web/dist` and otherwise serves the bundled UI.
 * Release workflow publishes `ghcr.io/gaurav09x/tracecarbon` (`<version>`, `sha-<short>`,
-  `latest`), publishes a non-draft, latest GitHub release, and has an opt-in PyPI trusted
-  publishing job (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment `pypi`, OIDC
-  `id-token: write`, no stored token). PyPI publication still requires the one-time
-  publisher setup in `docs/RELEASE.md`.
+  `latest`), publishes a non-draft, latest GitHub release, and publishes to PyPI through
+  an opt-in trusted-publishing job (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment
+  `pypi`, OIDC `id-token: write`, no stored token), enabled for v0.2.0 after the one-time
+  pending-publisher setup documented in `docs/RELEASE.md`.
 * Discoverability: standalone GitHub Pages landing page (`docs/index.html`,
   `docs/.nojekyll`) with the release-wheel and GHCR instructions, honest verified/open
   lists and contribution paths; `docs/RELEASE.md`; `docs/OUTREACH.md`; POSIX setup
@@ -1072,9 +1072,10 @@ Repository and discoverability state observed on 2027-01-01:
   [#16 live Kepler/Scaphandre validation](https://github.com/gaurav09x/TraceCarbon/issues/16)
   and [#17 cross-run time-series export](https://github.com/gaurav09x/TraceCarbon/issues/17)
   (help wanted).
-* PyPI publication is **not** claimed: the trusted-publishing workflow job is gated behind
-  `vars.PYPI_PUBLISH_ENABLED == 'true'` and still needs the one-time PyPI pending-publisher
-  setup in `docs/RELEASE.md`.
+* PyPI publication was enabled during this pass (2027-01-01): the pending trusted publisher
+  for `tracecarbon-otel` was added in the PyPI account, the GitHub `pypi` environment was
+  created, repository variable `PYPI_PUBLISH_ENABLED=true` was set, and the `v0.2.0` Release
+  workflow was re-run (attempt 2) to publish (see the release verification below).
 
 * CI run `53122256045` on docs commit `ec6e6a2` (push to `main`): **Success** - all six
   active jobs green (Dependency review skipped on push); Pages build-and-deployment run
@@ -1087,9 +1088,11 @@ Repository and discoverability state observed on 2027-01-01:
   OCI source/revision labels, and the Dockerfile carries OCI metadata labels. The tag was
   recreated on fix commit `26830c2` after CI run `53121054878` (six active jobs green,
   Dependency review skipped on push).
-* Release workflow run `53121441545` on tag `v0.2.0` (commit `26830c2`): **Success** -
-  `build-python`, `container` and `github-release` green; `publish-pypi` skipped because
-  `PYPI_PUBLISH_ENABLED` is unset, as intended.
+* Release workflow run `53121441545` on tag `v0.2.0` (commit `26830c2`): attempt 1 was
+  **Success** for `build-python`, `container` and `github-release` while `publish-pypi` was
+  skipped because `PYPI_PUBLISH_ENABLED` was unset. After the PyPI pending publisher,
+  GitHub `pypi` environment and repository variable were set up, attempt 2 completed
+  **Success** with all four jobs green, including `Publish to PyPI (trusted publishing)`.
 * GitHub release `v0.2.0` is published (not draft, not prerelease) with assets:
   `tracecarbon_otel-0.2.0-py3-none-any.whl` (611,643 bytes),
   `tracecarbon_otel-0.2.0.tar.gz` (9,676,785 bytes) and `tracecarbon-web-v0.2.0.tar.gz`
@@ -1110,7 +1113,17 @@ Repository and discoverability state observed on 2027-01-01:
 * Landing page verified live with Playwright on Chromium at 1440x900 and 390x844: `200`,
   title and hero present, both screenshots (`desktop-overview.png`, `desktop-sci-result.png`)
   loaded, no console/page errors, mobile horizontal overflow 0 px.
-* PyPI: not published; the gated job was skipped. The one-time pending-publisher setup
-  (project `tracecarbon-otel`, owner `gaurav09x`, repo `TraceCarbon`, workflow `release.yml`,
-  environment `pypi`) and setting `PYPI_PUBLISH_ENABLED=true` remain external maintainer
-  steps documented in `docs/RELEASE.md`.
+* PyPI: **published**. A pending trusted publisher was added in the `gaurav09x` PyPI
+  account for project `tracecarbon-otel`, owner `gaurav09x`, repo `TraceCarbon`, workflow
+  `release.yml`, environment `pypi`; the GitHub repository environment `pypi` was created
+  and repository variable `PYPI_PUBLISH_ENABLED=true` was set. Re-running the `v0.2.0`
+  Release workflow (run `53121441545`, attempt 2) published both artifacts:
+  `tracecarbon_otel-0.2.0-py3-none-any.whl` (611,643 bytes, SHA-256
+  `b16eaf5bd089fec9bc761ef9f0ddc1fec8dbe75c4a93aaf32040d517e49cec37`) and
+  `tracecarbon_otel-0.2.0.tar.gz` (9,676,775 bytes, SHA-256
+  `67c7d1f3e0b6a9ac4c39540b6bfb6dc1ef923469fe6f06f50f38adbeb2d1b819`).
+  `https://pypi.org/pypi/tracecarbon-otel/json` reports name `tracecarbon-otel`, version
+  `0.2.0`, project URLs and both files. A clean venv install of
+  `tracecarbon-otel[api,demo]==0.2.0` from PyPI resolved distribution `tracecarbon-otel`
+  0.2.0 and `tracecarbon --version` printed `tracecarbon 0.2.0`. The public project page is
+  <https://pypi.org/project/tracecarbon-otel/0.2.0/>.

@@ -19,8 +19,9 @@ All notable changes to TraceCarbon are documented here. The format follows
   no local `apps/web/dist` exists. The release workflow also publishes
   `ghcr.io/gaurav09x/tracecarbon` (`<version>`, `sha-<short>`, `latest`; OCI source/revision
   labels and no provenance attestations so the final GHCR manifest is accepted), publishes a
-  non-draft GitHub release, and includes a gated PyPI trusted-publishing job
-  (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment `pypi`) with no stored token. Adds a
+  non-draft GitHub release, and publishes to PyPI through a trusted-publishing job
+  (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment `pypi`, OpenID Connect) with no
+  stored token; `tracecarbon-otel` 0.2.0 is live at <https://pypi.org/project/tracecarbon-otel/0.2.0/>. Adds a
   standalone landing page (`docs/index.html` with `docs/.nojekyll`) for GitHub Pages,
   `docs/RELEASE.md`, `docs/OUTREACH.md`, POSIX setup commands, corrected issue-template
   links, project URLs and classifiers in `pyproject.toml`, and packaging/docs-hygiene tests

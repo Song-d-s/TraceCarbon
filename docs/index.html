@@ -726,17 +726,17 @@
             <p class="kicker">Try it</p>
             <h2 id="install-title">From zero to a seeded ledger in four commands.</h2>
           </div>
-          <p>The data is synthetic and labelled. Install the release wheel with the bundled UI, or pull the container image. The Python distribution is <code>tracecarbon-otel</code>; the CLI and import package are <code>tracecarbon</code>.</p>
+          <p>The data is synthetic and labelled. Install from PyPI (the wheel bundles the UI), or pull the container image. The Python distribution is <code>tracecarbon-otel</code>; the CLI and import package are <code>tracecarbon</code>.</p>
         </div>
 
         <div class="install-grid">
           <div class="install-card">
-            <h3>Release wheel (Windows PowerShell)</h3>
+            <h3>PyPI (Windows PowerShell)</h3>
             <p>One install gives you the CLI, API, OTLP receiver and web UI.</p>
             <div class="terminal">
-              <div class="terminal-head"><span>PowerShell</span><span>release v0.2.0</span></div>
+              <div class="terminal-head"><span>PowerShell</span><span>PyPI · v0.2.0</span></div>
               <pre><span class="prompt">PS&gt;</span> python -m venv .venv
-<span class="prompt">PS&gt;</span> .\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo] @ https://github.com/gaurav09x/TraceCarbon/releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl"
+<span class="prompt">PS&gt;</span> .\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo]==0.2.0"
 <span class="prompt">PS&gt;</span> .\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
 <span class="prompt">PS&gt;</span> .\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
 <span class="comment"># open http://127.0.0.1:8420 and /docs</span></pre>
@@ -760,11 +760,12 @@
 
         <div class="release-row">
           <a class="button primary" href="https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0">Release notes and assets</a>
+          <a class="button" href="https://github.com/gaurav09x/TraceCarbon/releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl">Offline release wheel</a>
           <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/DEVELOPMENT.md">Build from source</a>
           <a class="button" href="https://github.com/gaurav09x/TraceCarbon/blob/main/docs/EXAMPLES.md">Examples</a>
           <a class="button" href="https://github.com/gaurav09x/TraceCarbon/labels/good%20first%20issue">Good first issues</a>
         </div>
-        <p class="caveat"><strong>PyPI status:</strong> the release workflow is wired for trusted publishing as <code>tracecarbon-otel</code>, but the one-time PyPI publisher setup has not been done yet. Install the release wheel above until the PyPI project is live. The plain <code>tracecarbon</code> name on PyPI is an unrelated project.</p>
+        <p class="caveat"><strong>PyPI status:</strong> <a href="https://pypi.org/project/tracecarbon-otel/0.2.0/"><code>tracecarbon-otel</code> 0.2.0 is live on PyPI</a>, published through trusted publishing; release assets remain on the GitHub release page. The plain <code>tracecarbon</code> name on PyPI is an unrelated project.</p>
       </div>
     </section>
 

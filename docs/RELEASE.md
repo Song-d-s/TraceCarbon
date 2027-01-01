@@ -2,7 +2,7 @@
 
 This is the maintainer checklist for a TraceCarbon release. It covers the Python
 distribution (`tracecarbon-otel`), the bundled web UI, the GitHub release, the GHCR
-container image and the optional PyPI trusted-publishing path.
+container image and the PyPI trusted-publishing path.
 
 ## Version and names
 
@@ -78,42 +78,43 @@ Check the release page at
 is private, open its package settings and change visibility to public; anonymous
 `docker pull` must work for the README command to be true.
 
-## One-time PyPI trusted-publisher setup
+## PyPI trusted publisher
 
 PyPI publishing uses OpenID Connect, so there is no API token stored in this repository.
-It needs a one-time setup in the PyPI account that owns the project:
+The one-time setup was completed on 2027-01-01 for the `gaurav09x` account:
 
-1. Sign in at <https://pypi.org> and create the project name `tracecarbon-otel` as a
-   pending trusted publisher (Account settings -> Publishing -> Add a pending publisher).
-2. Use these values:
-   - PyPI project name: `tracecarbon-otel`
-   - Owner: `gaurav09x`
-   - Repository name: `TraceCarbon`
-   - Workflow name: `release.yml`
-   - Environment name: `pypi`
-3. In the GitHub repository, create an environment named `pypi` (Settings ->
-   Environments). Optionally add required reviewers there.
-4. Set the repository variable that enables the release job:
+- Public PyPI project: <https://pypi.org/project/tracecarbon-otel/0.2.0/>
+- Trusted publisher: PyPI project `tracecarbon-otel`, owner `gaurav09x`, repository
+  `TraceCarbon`, workflow `release.yml`, environment `pypi`
+- GitHub environment `pypi` exists in the repository
+- Repository variable `PYPI_PUBLISH_ENABLED=true` enables the `publish-pypi` job
 
-   ```powershell
-   gh variable set PYPI_PUBLISH_ENABLED --body "true" --repo gaurav09x/TraceCarbon
-   ```
+For a future release, the existing publisher and variable are reused; the release workflow
+uploads `tracecarbon_otel-<version>-py3-none-any.whl` and
+`tracecarbon_otel-<version>.tar.gz` automatically. If a tag was pushed while
+`PYPI_PUBLISH_ENABLED` was unset, set the variable and re-run that tag's Release workflow
+from the GitHub Actions page (the `v0.2.0` run `53121441545` was re-run this way); do not
+create a second tag for the same version merely to publish to PyPI.
 
-5. Cut the next tag. The `publish-pypi` job will upload `tracecarbon_otel-<version>-py3-none-any.whl`
-   and `tracecarbon_otel-<version>.tar.gz`, and the project page will appear at
-   <https://pypi.org/project/tracecarbon-otel/>.
+Verify a publication from a clean environment:
 
-If PyPI is enabled after a tag was already published, either publish a new patch tag
-(`v0.2.1`) or upload the release assets manually with `twine` using a scoped PyPI API token.
-Never commit that token to the repository.
+```powershell
+python -m venv .venv-pypi-check
+.\.venv-pypi-check\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo]==0.2.0"
+.\.venv-pypi-check\Scripts\tracecarbon.exe --version
+```
 
-After the first PyPI publication, the install command can become:
+The PyPI JSON endpoint <https://pypi.org/pypi/tracecarbon-otel/json> should list the wheel
+and sdist for the new version. The install command is:
 
 ```powershell
 python -m pip install "tracecarbon-otel[api,demo]"
 ```
 
-Update `README.md`, `docs/index.html` and `docs/PROJECT_STATUS.md` once PyPI is live.
+If a publisher ever needs to be recreated, add it under the PyPI account's
+Account settings -> Publishing -> Add a pending publisher with the same five values above,
+and keep the GitHub environment and `PYPI_PUBLISH_ENABLED` variable in place. Never commit
+a PyPI API token to the repository.
 
 ## Documentation site
 

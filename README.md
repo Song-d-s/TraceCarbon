@@ -73,20 +73,24 @@ TraceCarbon is distributed as **`tracecarbon-otel`**. The import package and CLI
 the distribution uses a qualified name. The release wheel bundles the built React UI, so a
 single install gives you the CLI, API, OTLP receiver and web interface.
 
-### Release wheel (recommended, Python 3.11+)
+### PyPI (recommended, Python 3.11+)
+
+The v0.2.0 release is published on PyPI as
+[`tracecarbon-otel`](https://pypi.org/project/tracecarbon-otel/0.2.0/) through trusted
+publishing (no API token is stored in the repository).
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo] @ https://github.com/gaurav09x/TraceCarbon/releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl"
+.\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo]==0.2.0"
 .\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
 .\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
 ```
 
-The release workflow is also wired for PyPI trusted publishing as `tracecarbon-otel`; until
-the one-time PyPI publisher is enabled (see [docs/RELEASE.md](docs/RELEASE.md)), use the
-release wheel URL above. On Linux/macOS the same steps use `.venv/bin/python` and
-`.venv/bin/tracecarbon`. The wheel's bundled UI is the same build attached to the release as
-`tracecarbon-web-v0.2.0.tar.gz`.
+On Linux/macOS the same steps use `.venv/bin/python` and `.venv/bin/tracecarbon`. The wheel
+bundles the built React UI; the same build is attached to the
+[GitHub release](https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0) as
+`tracecarbon-web-v0.2.0.tar.gz` and as a standalone wheel for offline installs. Maintainer
+release steps are in [docs/RELEASE.md](docs/RELEASE.md).
 
 ### From source (for contributors)
 
@@ -552,9 +556,9 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 Priorities, not promises or dates. The current state and open risks are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
-* **Shipped in v0.2.0:** release wheel with the web UI bundled, GitHub release assets,
-  GHCR container image and a PyPI trusted-publishing workflow ready for the one-time PyPI
-  setup; landing page on GitHub Pages; browser e2e in CI against the Compose stack in
+* **Shipped in v0.2.0:** PyPI package `tracecarbon-otel` 0.2.0 with the web UI bundled,
+  GitHub release assets, GHCR container image and PyPI trusted publishing; landing page on
+  GitHub Pages; browser e2e in CI against the Compose stack in
   Chromium and Firefox; Scaphandre Prometheus-snapshot/JSON adapters and Kepler/Scaphandre
   Prometheus fetchers; versioned allocation policies (`concurrent-equal-share/v1`,
   `cpu-time-weighted/v1`); per-service multi-window allocation breakdown; optional

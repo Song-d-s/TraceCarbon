@@ -21,7 +21,8 @@ practitioners without overstating what it does.
 * Every value carries an evidence class (`measured`, `estimated`, `synthetic`), source,
   unit, time window, method, quality and limitations. Missing SCI inputs return
   `incomplete` instead of zero.
-* The release wheel bundles the web UI, and the container image is published to GHCR.
+* `tracecarbon-otel` 0.2.0 is published on PyPI with the web UI bundled in the wheel, and
+  the container image is published to GHCR.
 
 **Do not say:**
 
@@ -88,7 +89,7 @@ promotion without checking their rules first.
 >
 > The repository has a deterministic synthetic demo, a Docker Compose stack with a real
 > OpenTelemetry Collector, 340+ Python tests and a React UI. The v0.2.0 wheel bundles the
-> UI and the container image is on GHCR.
+> UI, it is on PyPI as `tracecarbon-otel`, and the container image is on GHCR.
 >
 > Known gaps: live Kepler/Scaphandre validation on Linux RAPL/powercap hardware is still
 > open (my WSL2 host cannot run them), per-process Scaphandre power is an estimate, and
@@ -108,7 +109,8 @@ promotion without checking their rules first.
 > measurements, correlate by identity and time, allocate with a named policy, and calculate
 > SCI drafts that show their inputs and limitations.
 >
-> Apache-2.0, local-first, wheel with UI bundled, container image on GHCR.
+> Apache-2.0, local-first, on PyPI as `tracecarbon-otel` with the UI bundled in the
+> wheel, container image on GHCR.
 > https://github.com/gaurav09x/TraceCarbon
 >
 > Not a certification and not a measurement device; it is the evidence layer between the
@@ -152,7 +154,7 @@ release, not a signup form.
 
 ## Launch checklist
 
-- [ ] Release tag and assets are live; GHCR image pulls anonymously.
+- [ ] Release tag and assets are live; PyPI package installs; GHCR image pulls anonymously.
 - [ ] README install command points to the current release tag.
 - [ ] Landing page loads at <https://gaurav09x.github.io/TraceCarbon/>.
 - [ ] GitHub Discussions is enabled and the issue chooser links work.

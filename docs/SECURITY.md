@@ -282,5 +282,7 @@ lines and logs.
 * Node dependencies for the UI are build-time only; the production bundle is static.
 * CI runs `pip-audit --skip-editable`, `npm audit --audit-level=high`, dependency review
   on PRs and Dependabot updates.
-* Release workflow builds Python sdist/wheel and the web bundle on version tags and
-  creates a draft GitHub release; it does not publish to PyPI or npm automatically.
+* Release workflow builds Python sdist/wheel and the web bundle on version tags, publishes
+  a non-draft GitHub release and the GHCR container image, and publishes to PyPI through
+  OpenID Connect trusted publishing (environment `pypi`, no stored PyPI token). It does not
+  publish to npm.

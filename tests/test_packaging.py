@@ -45,3 +45,15 @@ def test_landing_page_assets_and_pages_marker_exist():
     assert "releases/download/v0.2.0/tracecarbon_otel-0.2.0-py3-none-any.whl" in html
     for screenshot in re.findall(r'src="(screenshots/[^"]+)"', html):
         assert (docs / screenshot).is_file(), screenshot
+
+
+def test_install_docs_point_at_the_live_pypi_project():
+    pypi = "https://pypi.org/project/tracecarbon-otel/0.2.0/"
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    landing = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    release = (ROOT / "docs" / "RELEASE.md").read_text(encoding="utf-8")
+    for text in (readme, landing):
+        assert pypi in text
+        assert "tracecarbon-otel[api,demo]" in text
+    assert "pending publisher" in release
+    assert "PYPI_PUBLISH_ENABLED" in release
