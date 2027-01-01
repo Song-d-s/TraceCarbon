@@ -6,6 +6,8 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
 ### Added
 
 * Opt-in scheduled retention examples in `docs/RETENTION.md` and `deploy/retention/`:

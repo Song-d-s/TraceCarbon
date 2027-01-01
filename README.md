@@ -7,7 +7,7 @@
 
 **Connect OpenTelemetry traces with transparent energy measurements, attribute them with an explicit policy, and calculate SCI from inputs you can defend.**
 
-> **Status: v0.2.0 alpha.** TraceCarbon is an evidence ledger, not a certified product. It does
+> **Status: v0.2.1 alpha.** TraceCarbon is an evidence ledger, not a certified product. It does
 > not claim certification or compliance with ISO/IEC 21031:2024. See
 > [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for exactly what was verified, what was
 > not, and what is deliberately out of scope.
@@ -75,15 +75,15 @@ single install gives you the CLI, API, OTLP receiver and web interface.
 
 ### PyPI (recommended, Python 3.11+)
 
-The v0.2.0 release is published on PyPI as
-[`tracecarbon-otel`](https://pypi.org/project/tracecarbon-otel/0.2.0/) through trusted
+The v0.2.1 release is published on PyPI as
+[`tracecarbon-otel`](https://pypi.org/project/tracecarbon-otel/0.2.1/) through trusted
 publishing (no API token is stored in the repository).
 
 **Windows PowerShell**
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo]==0.2.0"
+.\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo]==0.2.1"
 .\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
 .\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
 ```
@@ -92,17 +92,17 @@ python -m venv .venv
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install "tracecarbon-otel[api,demo]==0.2.0"
+.venv/bin/python -m pip install "tracecarbon-otel[api,demo]==0.2.1"
 .venv/bin/tracecarbon demo seed --db data/tracecarbon.db --reset
 .venv/bin/tracecarbon serve --db data/tracecarbon.db
 ```
 
 The wheel bundles the built React UI; the same build is attached to the
-[GitHub release](https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0) as
-`tracecarbon-web-v0.2.0.tar.gz` and as a standalone wheel for offline installs. Maintainer
+[GitHub release](https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.1) as
+`tracecarbon-web-v0.2.1.tar.gz` and as a standalone wheel for offline installs. Maintainer
 release steps are in [docs/RELEASE.md](docs/RELEASE.md).
 
-The Windows PowerShell commands were executed for this release on 2027-01-01. The POSIX
+The Windows PowerShell commands were executed for v0.2.0 on 2027-01-01. The POSIX
 commands use the same package and relative venv paths, but were not executed by the
 maintainer on a Linux or macOS host; CI runs the Python test suite on Ubuntu. If a shell
 step differs on your system, open an issue with the command and shell version.
@@ -409,9 +409,9 @@ Prebuilt images are published to GitHub Container Registry on every release (ver
 `sha-<short>` and `latest` tags):
 
 ```powershell
-docker pull ghcr.io/gaurav09x/tracecarbon:0.2.0
-docker run --rm -v tracecarbon-data:/data ghcr.io/gaurav09x/tracecarbon:0.2.0 tracecarbon demo seed --db /data/tracecarbon.db --reset
-docker run --rm -p 8420:8420 -v tracecarbon-data:/data ghcr.io/gaurav09x/tracecarbon:0.2.0
+docker pull ghcr.io/gaurav09x/tracecarbon:0.2.1
+docker run --rm -v tracecarbon-data:/data ghcr.io/gaurav09x/tracecarbon:0.2.1 tracecarbon demo seed --db /data/tracecarbon.db --reset
+docker run --rm -p 8420:8420 -v tracecarbon-data:/data ghcr.io/gaurav09x/tracecarbon:0.2.1
 ```
 
 The stack was executed on 2026-12-29 with Docker Desktop: `docker build -t tracecarbon:ci .`
