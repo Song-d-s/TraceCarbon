@@ -208,16 +208,24 @@ function RunDetail({
   onPage: (offset: number) => void;
 }) {
   const { run } = detail;
-  const missingHistory = detail.total === 0;
+  const noArchivedShares = detail.total === 0;
   return (
     <div className="stack">
       <RunProvenance run={run} />
       <RunTotals run={run} />
-      {missingHistory ? (
-        <Notice tone="warn" tag="Missing archived history">
-          This run has no archived per-span shares. Its per-span shares were overwritten before the archive was
-          added. The run record above is kept. No shares are shown and this is not a zero result.
-        </Notice>
+      {noArchivedShares ? (
+        run.spans_allocated > 0 ? (
+          <Notice tone="warn" tag="Missing archived history">
+            The run record says spans were allocated, but no archived per-span shares survive. Shares may have
+            been overwritten before the archive was added or removed by retention. The run record above is kept;
+            this is not a zero result.
+          </Notice>
+        ) : (
+          <Notice tone="info" tag="No per-span allocations">
+            No spans were allocated in this run. The run-stored totals above still describe this run, including
+            any unattributed energy.
+          </Notice>
+        )
       ) : (
         <ArchivedShares
           allocations={detail.allocations}
