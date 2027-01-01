@@ -5,6 +5,7 @@ import { EmptyState, ErrorNotice, EvidenceBadge, Icon, Loading, Notice, Panel } 
 import { fmtNumber, formatDateTime, formatDuration, formatJoules, percent } from '../format';
 import { useApi } from '../hooks/useApi';
 import { AllocationBreakdownPanel } from './AllocationBreakdown';
+import { ArchivedAllocationRunsPanel } from './ArchivedAllocationRuns';
 
 export function ServicesPage() {
   const services = useApi<ServicesResponse>('/api/v1/services');
@@ -235,6 +236,8 @@ export function ServicesPage() {
           </Panel>
 
           <AllocationBreakdownPanel services={items.map((service) => service.service_name)} />
+
+          <ArchivedAllocationRunsPanel />
         </div>
       )}
     </>
