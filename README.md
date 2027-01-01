@@ -597,9 +597,12 @@ Priorities, not promises or dates. The current state and open risks are in
   `cpu-time-weighted/v1`); per-service multi-window allocation breakdown; optional
   bearer-token authentication and sidebar token control; deterministic CSV exports and
   per-run allocation history; operator retention via `tracecarbon prune`.
+* **Shipped in v0.2.1:** cross-run allocation CSV export
+  (`tracecarbon export allocation-runs` and `GET /api/v1/export/allocation-runs`, contributed
+  in PR #19); POSIX shell quick-starts alongside PowerShell; opt-in systemd/cron scheduled
+  retention templates with dry-run-first guidance.
 * **Next (v0.2.x / v0.3):** live validation of Scaphandre and Kepler on a Linux host with
-  RAPL/powercap and BTF; web UI for allocation run history; scheduled retention example;
-  harden from real user feedback.
+  RAPL/powercap and BTF; web UI for allocation run history; harden from real user feedback.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; additional time-series exports and
   cloud-bill reconciliation import kept separate from measurement evidence.

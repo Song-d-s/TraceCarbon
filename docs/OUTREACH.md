@@ -21,8 +21,10 @@ practitioners without overstating what it does.
 * Every value carries an evidence class (`measured`, `estimated`, `synthetic`), source,
   unit, time window, method, quality and limitations. Missing SCI inputs return
   `incomplete` instead of zero.
-* `tracecarbon-otel` 0.2.0 is published on PyPI with the web UI bundled in the wheel, and
-  the container image is published to GHCR.
+* `tracecarbon-otel` 0.2.1 is published on PyPI with the web UI bundled in the wheel, and
+  the container image is published to GHCR. The 0.2.1 release adds the cross-run allocation
+  CSV export (contributed via PR #19), POSIX shell quick-starts and opt-in scheduled
+  retention templates.
 
 **Do not say:**
 
@@ -98,14 +100,14 @@ promotion without checking their rules first.
 > draft an SCI report from real telemetry.
 >
 > Repo: https://github.com/gaurav09x/TraceCarbon
-> Release: https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0
+> Release: https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.1
 
 ## Draft: short social post
 
 > OpenTelemetry tells you which request was slow. It does not tell you what evidence
 > supports a per-request energy or carbon number.
 >
-> TraceCarbon v0.2.0 is out: ingest OTLP traces + CodeCarbon/PowerJoular/Kepler/Scaphandre
+> TraceCarbon v0.2.1 is out: ingest OTLP traces + CodeCarbon/PowerJoular/Kepler/Scaphandre
 > measurements, correlate by identity and time, allocate with a named policy, and calculate
 > SCI drafts that show their inputs and limitations.
 >
@@ -154,15 +156,26 @@ release, not a signup form.
 
 ## Launch checklist
 
-- [ ] Release tag and assets are live; PyPI package installs; GHCR image pulls anonymously.
-- [ ] README install command points to the current release tag.
-- [ ] Landing page loads at <https://gaurav09x.github.io/TraceCarbon/>.
-- [ ] GitHub Discussions is enabled and the issue chooser links work.
-- [ ] At least three starter issues are open with scope and acceptance checks.
-- [ ] The release notes state what was verified and what was not.
+- [x] Release tag and assets are live; PyPI package installs; GHCR image pulls anonymously.
+- [x] README install command points to the current release tag.
+- [x] Landing page loads at <https://gaurav09x.github.io/TraceCarbon/>.
+- [x] GitHub Discussions is enabled and the issue chooser links work.
+- [x] At least three starter issues are open with scope and acceptance checks.
+- [x] The release notes state what was verified and what was not.
 - [ ] A short demo or a screenshot is attached to the post.
-- [ ] The same post is not submitted to five communities in the same hour.
-- [ ] Feedback is tracked in issues; no private data is pasted into public threads.
+- [x] The same post is not submitted to five communities in the same hour.
+- [x] Feedback is tracked in issues; no private data is pasted into public threads.
+
+## First launch execution (2027-01-01)
+
+The repository-level launch post is GitHub Discussion
+[#20: "TraceCarbon 0.2.0 is on PyPI: OTel traces to transparent SCI drafts"](https://github.com/gaurav09x/TraceCarbon/discussions/20),
+published in the Announcements category. It links the PyPI package, quick-start, verified
+and unverified scope, and asks for POSIX shell reports, sanitized Kepler/Scaphandre samples
+and SCI input feedback. No external community (HN, Reddit, Slack, social) was posted from
+this environment because no project account or community-specific posting permission was
+available; the drafts above remain ready for a maintainer to post after checking each
+community's rules.
 
 ## What to measure
 

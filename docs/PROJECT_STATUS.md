@@ -1133,3 +1133,61 @@ Repository and discoverability state observed on 2027-01-01:
   `tracecarbon-otel[api,demo]==0.2.0` from PyPI resolved distribution `tracecarbon-otel`
   0.2.0 and `tracecarbon --version` printed `tracecarbon 0.2.0`. The public project page is
   <https://pypi.org/project/tracecarbon-otel/0.2.0/>.
+
+## 11. v0.2.1 release, first contribution and first launch post (2027-01-01)
+
+Implemented and shipped after the v0.2.0 launch:
+
+* **PR #19 merged** (`6aec76f`, external contributor `ccsdsg2001`, closes #17): deterministic
+  `tracecarbon export allocation-runs` and `GET /api/v1/export/allocation-runs`, one row per
+  retained run ordered by creation time and run id, overlap/policy/run filters, archived
+  share availability (`present`/`partial`/`missing`), docs and ADR-022. The PR CI run
+  `53123344629` passed all jobs including Dependency review; local review ran
+  `pytest -q tests/test_export.py` (18 passed), Ruff check/format and mypy clean. The
+  maintainer approved and merged the PR; ADR-022 is marked Accepted.
+* **#13 POSIX quick-start** (`5d24c5e`): README documents PowerShell and Linux/macOS/WSL
+  commands for PyPI and source installs, explicitly marking the POSIX commands as not
+  executed by the maintainer on Linux/macOS; `tests/test_packaging.py` guards both variants.
+* **#15 scheduled retention examples** (`4968240`): `docs/RETENTION.md` and
+  `deploy/retention/` systemd service/timer, env example and cron example. Opt-in only, no
+  scheduler or HTTP delete route added; `tests/test_retention_examples.py` checks the
+  templates stay aligned with the prune CLI parser.
+* **#14 and #16 refined**: issue acceptance criteria were tightened for archived-run UI
+  provenance/missing-history behavior and for sanitized live Kepler/Scaphandre evidence.
+  #16 remains open and blocked on Linux hardware exposing RAPL/powercap and BTF; no live
+  hardware validation is claimed for v0.2.1.
+* **First launch post**: GitHub Discussion
+  [#20](https://github.com/gaurav09x/TraceCarbon/discussions/20) in Announcements, with
+  honest verified/unverified scope and specific requests for feedback. No external community
+  or social account was posted from this environment; no traction numbers are claimed.
+
+Version and release verification for `v0.2.1` (tag at `175bb1c`):
+
+* Local checks before tagging: `pytest -q tests/test_export.py tests/test_retention.py
+  tests/test_retention_examples.py tests/test_packaging.py tests/test_docs_hygiene.py` =
+  **55 passed**, Ruff check/format clean (`50 files already formatted`), mypy clean
+  (`26 source files`); `apps/web` `npm run lint`, `npm run typecheck`,
+  `npm test -- --run` (**24 passed**) and `npm run build` succeeded.
+* CI run `53128103290` on `175bb1c` (push to `main`): **Success** — Python 3.11/3.12 on
+  Ubuntu and Windows, Web UI and Docker build (Trivy + Compose smoke/e2e) green; Dependency
+  review skipped on push. Preceding docs/feature CI runs `53126874958`, `53127050480` and
+  `53127294036` were also **Success**.
+* Release workflow run `53128401962` on tag `v0.2.1`: **Success** for all four jobs —
+  `Build Python distributions and web UI`, `Publish container image to GHCR`,
+  `Publish to PyPI (trusted publishing)` and `Publish GitHub release`.
+* PyPI `https://pypi.org/pypi/tracecarbon-otel/0.2.1/json` reports `tracecarbon-otel`
+  0.2.1 with `tracecarbon_otel-0.2.1-py3-none-any.whl` (613,217 bytes, SHA-256
+  `1d7d9231452f43fd7283fc23ab61163777c64cd567677e12bbf81c93761ea6ac`) and
+  `tracecarbon_otel-0.2.1.tar.gz` (9,688,650 bytes, SHA-256
+  `cabb97f84e00966677238bed0f3b8ff60cad108e57151458878a9815370451e2`). A clean venv
+  installed `tracecarbon-otel[api,demo]==0.2.1` from PyPI; `tracecarbon --version` printed
+  `tracecarbon 0.2.1` and `demo seed --reset` exited 0 on a synthetic temp database.
+* GHCR: anonymous `docker pull ghcr.io/gaurav09x/tracecarbon:0.2.1` succeeded; digest
+  `sha256:48f1ca227e1d2375ab02f9d79e82a0314729e48496c7d07d6022d4ced8429894`.
+* GitHub release `v0.2.1` is published (not draft, not prerelease) with three assets:
+  `tracecarbon-web-v0.2.1.tar.gz` (481,681 bytes),
+  `tracecarbon_otel-0.2.1-py3-none-any.whl` (613,217 bytes) and
+  `tracecarbon_otel-0.2.1.tar.gz` (9,688,650 bytes).
+* Landing page (Pages deployed after `175bb1c`) returned 200 and contains `v0.2.1`, the
+  `tracecarbon-otel[api,demo]==0.2.1` command, the PyPI 0.2.1 link and the 0.2.1 release
+  wheel link.
