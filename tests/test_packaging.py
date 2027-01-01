@@ -57,3 +57,12 @@ def test_install_docs_point_at_the_live_pypi_project():
         assert "tracecarbon-otel[api,demo]" in text
     assert "pending publisher" in release
     assert "PYPI_PUBLISH_ENABLED" in release
+
+
+def test_readme_quickstarts_cover_powershell_and_posix_shells():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert ".\\.venv\\Scripts\\python.exe -m pip install" in readme
+    assert ".\\.venv\\Scripts\\tracecarbon.exe serve" in readme
+    assert ".venv/bin/python -m pip install" in readme
+    assert ".venv/bin/tracecarbon serve" in readme
+    assert "not executed by the" in readme and "Linux or macOS" in readme

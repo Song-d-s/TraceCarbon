@@ -79,6 +79,8 @@ The v0.2.0 release is published on PyPI as
 [`tracecarbon-otel`](https://pypi.org/project/tracecarbon-otel/0.2.0/) through trusted
 publishing (no API token is stored in the repository).
 
+**Windows PowerShell**
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install "tracecarbon-otel[api,demo]==0.2.0"
@@ -86,19 +88,43 @@ python -m venv .venv
 .\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
 ```
 
-On Linux/macOS the same steps use `.venv/bin/python` and `.venv/bin/tracecarbon`. The wheel
-bundles the built React UI; the same build is attached to the
+**Linux, macOS or WSL (POSIX shell)**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install "tracecarbon-otel[api,demo]==0.2.0"
+.venv/bin/tracecarbon demo seed --db data/tracecarbon.db --reset
+.venv/bin/tracecarbon serve --db data/tracecarbon.db
+```
+
+The wheel bundles the built React UI; the same build is attached to the
 [GitHub release](https://github.com/gaurav09x/TraceCarbon/releases/tag/v0.2.0) as
 `tracecarbon-web-v0.2.0.tar.gz` and as a standalone wheel for offline installs. Maintainer
 release steps are in [docs/RELEASE.md](docs/RELEASE.md).
 
+The Windows PowerShell commands were executed for this release on 2027-01-01. The POSIX
+commands use the same package and relative venv paths, but were not executed by the
+maintainer on a Linux or macOS host; CI runs the Python test suite on Ubuntu. If a shell
+step differs on your system, open an issue with the command and shell version.
+
 ### From source (for contributors)
+
+**Windows PowerShell**
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[api,demo,dev]"
 .\.venv\Scripts\tracecarbon.exe demo seed --db data/tracecarbon.db --reset
 .\.venv\Scripts\tracecarbon.exe serve --db data/tracecarbon.db
+```
+
+**Linux, macOS or WSL (POSIX shell)**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[api,demo,dev]"
+.venv/bin/tracecarbon demo seed --db data/tracecarbon.db --reset
+.venv/bin/tracecarbon serve --db data/tracecarbon.db
 ```
 
 Open <http://127.0.0.1:8420> for the UI and <http://127.0.0.1:8420/docs> for OpenAPI. The
@@ -572,7 +598,7 @@ Priorities, not promises or dates. The current state and open risks are in
   per-run allocation history; operator retention via `tracecarbon prune`.
 * **Next (v0.2.x / v0.3):** live validation of Scaphandre and Kepler on a Linux host with
   RAPL/powercap and BTF; web UI for allocation run history; scheduled retention example;
-  POSIX shell walkthroughs; harden from real user feedback.
+  harden from real user feedback.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; additional time-series exports and
   cloud-bill reconciliation import kept separate from measurement evidence.

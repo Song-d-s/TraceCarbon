@@ -22,8 +22,6 @@ python -m venv .venv
 Copy-Item .env.example .env   # optional; see environment variables below
 ```
 
-The editable install needs `README.md` to exist (Hatchling reads it).
-
 The editable install needs `README.md` to exist (Hatchling reads it). The distribution name
 is `tracecarbon-otel`; editable installs from the repository root work with `.[extras]` as
 above, and the import package/CLI remain `tracecarbon`.

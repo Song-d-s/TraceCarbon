@@ -398,7 +398,7 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
 
 ## ADR-022: Export one summary per allocation run
 
-* **Status** Proposed.
+* **Status** Accepted (implemented in PR #19, 2027-01-01).
 * **Context** Run detail answers questions about one policy decision. Comparing
   reruns from the current shares can lose earlier decisions, and the recent runs
   list has a row limit.

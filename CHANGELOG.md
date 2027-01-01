@@ -8,6 +8,11 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* README install and source quick-starts now show both Windows PowerShell and Linux/macOS/WSL
+  POSIX shell commands, using `.venv/bin/python` and `.venv/bin/tracecarbon` for the POSIX
+  paths. The POSIX commands are clearly marked as not executed by the maintainer on Linux or
+  macOS; the PowerShell commands and the Ubuntu CI suite were executed. Packaging metadata
+  tests now assert both shell variants stay present.
 * `tracecarbon export allocation-runs` and `GET /api/v1/export/allocation-runs`
   export a deterministic [time series of allocation runs](docs/API.md#allocation-runs-over-time)
   with policy provenance and the availability of archived shares.
