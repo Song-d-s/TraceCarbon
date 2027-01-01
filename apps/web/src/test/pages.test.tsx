@@ -731,6 +731,7 @@ function installFetch() {
     if (path === '/api/v1/measurements/obs-1') return jsonResponse(OBSERVATION);
     if (path === '/api/v1/adapters') return jsonResponse(ADAPTERS);
     if (path === '/api/v1/allocation-policies') return jsonResponse(POLICIES);
+    if (path === '/api/v1/allocations/runs') return jsonResponse({ runs: [], total: 0 });
     if (path === '/api/v1/allocations/by-service') return jsonResponse(breakdownFor(url));
     if (path === '/api/v1/fetch/kepler' && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { url?: string };
@@ -798,6 +799,11 @@ describe('Overview', () => {
 });
 
 describe('Services page', () => {
+  it('provides archived allocation history independently of the current policy tables', async () => {
+    renderAt('#/services');
+    expect(await screen.findByRole('heading', { name: 'Archived allocation runs' })).toBeInTheDocument();
+    expect(await screen.findByText('No archived allocation runs')).toBeInTheDocument();
+  });
   it('renders correlation coverage and the service ledger', async () => {
     renderAt('#/services');
     expect(await screen.findByRole('heading', { name: 'Services under the lens.' })).toBeInTheDocument();
