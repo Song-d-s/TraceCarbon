@@ -288,6 +288,11 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `53111328645` (commit `b46ef52`): all six jobs green (Python 3.11/3.12
+  on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e), Dependency review skipped on push. First run including SQLite
+  migration v3, append-only `allocation_history`, `GET /api/v1/allocations/runs/{run_id}`,
+  per-run CSV exports and allocation-history retention pruning.
 * Allocation-history pass, 2027-01-01: local **341 Python tests passed**, 1 warning,
   **96.09 %** coverage; ruff check/format (`47 files already formatted`) and mypy clean;
   wheel built (`tracecarbon-0.1.0-py3-none-any.whl`, 124,866 bytes). No web source files
