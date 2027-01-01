@@ -268,6 +268,19 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* GitHub Actions run `53108434394` (commit `b27095c`): all six jobs green (Python 3.11/3.12
+  on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
+  Chromium/Firefox e2e), Dependency review skipped on push. First run including the
+  Scaphandre live Prometheus fetch (`tracecarbon fetch scaphandre`,
+  `POST /api/v1/fetch/scaphandre`), its tests and the Integrations Scaphandre form. Earlier
+  documentation-only follow-ups: run `52921031885` (commit `89733bf`) and run `52920633003`
+  (commit `77caa99`), all six jobs green.
+* Scaphandre live fetch pass, 2026-12-31: local **335 Python tests passed**, 1 warning,
+  **96.04 %** coverage; ruff check/format and mypy clean; web **24 Vitest tests passed**,
+  lint/typecheck/build clean. The Scaphandre fetcher was exercised against a real
+  Prometheus 3.17.0 container scraping a synthetic `scaph_host_power_microwatts` test
+  series (1 series / 5 samples to 4 measured one-second windows), not a live Scaphandre
+  exporter (no RAPL/powercap on this WSL2 host).
 * GitHub Actions run `52919343367` (commit `efc1622`): all six jobs green (Python 3.11/3.12
   on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
   Chromium/Firefox e2e), Dependency review skipped on push. First run including the
