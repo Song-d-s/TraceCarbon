@@ -1112,7 +1112,13 @@ Repository and discoverability state observed on 2027-01-01:
   with the bundled `site-packages/tracecarbon/webui` UI.
 * Landing page verified live with Playwright on Chromium at 1440x900 and 390x844: `200`,
   title and hero present, both screenshots (`desktop-overview.png`, `desktop-sci-result.png`)
-  loaded, no console/page errors, mobile horizontal overflow 0 px.
+  loaded, no console/page errors, mobile horizontal overflow 0 px. After the PyPI-first
+  documentation update, Pages deployment run `53124456399` succeeded and the live page HTML
+  at <https://gaurav09x.github.io/TraceCarbon/> contains the PyPI project link, the
+  `tracecarbon-otel[api,demo]==0.2.0` install command and the release-wheel link.
+* CI run `53124457640` on docs commit `a612ad1` (push to `main`): **Success** - all six
+  active jobs green (Python 3.11/3.12 on Ubuntu/Windows, Web UI, Docker build with Trivy +
+  Compose smoke/e2e); Dependency review skipped on push.
 * PyPI: **published**. A pending trusted publisher was added in the `gaurav09x` PyPI
   account for project `tracecarbon-otel`, owner `gaurav09x`, repo `TraceCarbon`, workflow
   `release.yml`, environment `pypi`; the GitHub repository environment `pypi` was created
