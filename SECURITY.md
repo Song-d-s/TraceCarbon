@@ -25,10 +25,12 @@ handles).
   that no personal data ever reaches you — configure your SDKs/Collector accordingly.
 * **No remote code or unsolicited network egress.** Import adapters parse text only. SCI
   calculations use explicit inputs; no grid API is called and no measured or estimated
-  value is fetched automatically. The only outbound client is the explicitly invoked Kepler
-  fetcher (`tracecarbon fetch kepler` / `POST /api/v1/fetch/kepler`): one HTTP GET to the
-  operator-supplied Prometheus-compatible URL, with no redirects, no URL credentials, a
-  bounded timeout and a response size cap. Nothing runs on a timer or at startup.
+  value is fetched automatically. The only outbound clients are the explicitly invoked
+  Kepler and Scaphandre fetchers (`tracecarbon fetch kepler` / `POST /api/v1/fetch/kepler`
+  and `tracecarbon fetch scaphandre` / `POST /api/v1/fetch/scaphandre`): each sends one
+  HTTP GET for one metric to the operator-supplied Prometheus-compatible URL, with no
+  redirects, no URL credentials, a bounded timeout and a response size cap. Nothing runs on
+  a timer or at startup.
 * **Bounded inputs.** Imported files are capped by `TRACECARBON_MAX_IMPORT_BYTES` (default
   25 MB) in both the API and the CLI. OTLP request bodies at `POST /v1/traces` are capped
   by `TRACECARBON_MAX_OTLP_BYTES` (default 25 MiB, applied to both the raw body and the
@@ -43,7 +45,8 @@ handles).
   text, never as HTML.
 * **Optional API token.** Set `TRACECARBON_API_TOKEN` (or pass `api_token=` to
   `create_app`) to require `Authorization: Bearer <token>` on every `/api/*` and `/v1/*`
-  request, including the health check, OTLP receiver and Kepler fetch route. Tokens must
+  request, including the health check, OTLP receiver and Kepler and Scaphandre fetch
+  routes. Tokens must
   be printable ASCII without whitespace and at least 16 characters; malformed values fail
   startup. Comparison uses `hmac.compare_digest`, failures return `401` without reading
   the body, and `/docs`, `/redoc`, `/openapi.json` and the static UI files stay public.
@@ -69,10 +72,11 @@ handles).
 * **OTLP receiver accepts any well-formed span.** When the token is enabled it requires
   the bearer header, but it still does not verify which SDK or sender produced a span.
 * **Fetch route has no private-address blocking.** Callers need the API token when auth is
-  enabled, but anyone who can reach `POST /api/v1/fetch/kepler` (or who has the token) can
-  make TraceCarbon request an arbitrary `http`/`https` URL (SSRF risk). Keep the default
-  `127.0.0.1` bind and restrict the route at a proxy or network layer before exposing the
-  API; see [docs/SECURITY.md](docs/SECURITY.md).
+  enabled, but anyone who can reach `POST /api/v1/fetch/kepler` or
+  `POST /api/v1/fetch/scaphandre` (or who has the token) can make TraceCarbon request an
+  arbitrary `http`/`https` URL (SSRF risk). Keep the default `127.0.0.1` bind and restrict
+  the fetch routes at a proxy or network layer before exposing the API; see
+  [docs/SECURITY.md](docs/SECURITY.md).
 * **SQLite file is unencrypted** at rest; protect it with filesystem permissions.
 * **Redaction is heuristic.** A key name that does not match the patterns and is on the
   allow-list could still contain sensitive data; review your telemetry. Extra key

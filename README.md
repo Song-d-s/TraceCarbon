@@ -126,7 +126,8 @@ defence in depth — configure redaction in your SDK/Collector too. See
 ## Importing measurement sources
 
 Available adapters (all covered by deterministic synthetic-fixture tests; CodeCarbon 3.3.3 and
-PowerJoular 2.0.0 output and the Kepler fetcher against a real Prometheus 3.17.0 were also
+PowerJoular 2.0.0 output and the Kepler and Scaphandre fetchers against a real Prometheus
+3.17.0 were also
 validated on real runs — see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)):
 
 | Adapter id | Input | Evidence | Source tool / licence |
@@ -212,14 +213,17 @@ Timestamps without an offset (CodeCarbon writes local wall-clock time, e.g.
 offset with `--utc-offset +05:30` (API form field `utc_offset`; `Z`, `±HH:MM` or `±HHMM`).
 Timestamps that already carry an offset are never rewritten.
 
-### Fetching a Kepler snapshot from Prometheus
+### Fetching a Kepler or Scaphandre snapshot from Prometheus
 
-Import adapters never touch the network. For live Kepler counters, the explicit,
-operator-triggered fetcher queries a Prometheus-compatible `/api/v1/query_range` with an
-explicit range and step, renders the matrix as a timestamped Prometheus text snapshot, and
-imports it through the same `kepler-prometheus` parser. It is available as the CLI command
-below, `POST /api/v1/fetch/kepler`, and the **Fetch a Kepler snapshot** form on the
-Integrations page in the web UI:
+Import adapters never touch the network. For live measurement series, the explicit,
+operator-triggered fetchers query a Prometheus-compatible `/api/v1/query_range` with an
+explicit range and step, render the matrix as a timestamped Prometheus text snapshot, and
+import it through the same pure adapter as a saved file. Each fetcher issues exactly one
+range query per invocation for one metric. They are available as the CLI commands below,
+`POST /api/v1/fetch/kepler` and `POST /api/v1/fetch/scaphandre`, and the Kepler/Scaphandre
+selector on the Integrations page in the web UI.
+
+For a Kepler container energy counter:
 
 ```powershell
 tracecarbon fetch kepler --url http://127.0.0.1:9090 `
@@ -240,6 +244,27 @@ response at the import size limit. Treat it as an operator action: enable
 `TRACECARBON_API_TOKEN` when the API is reachable by others, and do not expose the fetch
 route to untrusted callers who could point it at internal hosts (see
 [docs/SECURITY.md](docs/SECURITY.md)).
+
+For one Scaphandre metric (host power is the default; host energy is a counter, host and
+process power are gauges):
+
+```powershell
+tracecarbon fetch scaphandre --url http://127.0.0.1:9090 `
+  --start 2026-12-29T12:00:00Z --end 2026-12-29T12:05:00Z --step 15s `
+  --metric scaph_host_power_microwatts --host demo-host `
+  --db data/tracecarbon.db
+```
+
+The same `--out`, `--no-import`, `--preview` and identity flags apply; there is no `--zone`.
+Supported metrics are `scaph_host_power_microwatts` (measured platform telemetry, gauge),
+`scaph_host_energy_microjoules` (measured hardware counter, counter) and
+`scaph_process_power_consumption_microwatts` (estimated modelled share, gauge). Host series
+carry no host identity label in Scaphandre, so pass `--host`/`host` (or another identity)
+for host metrics; the API equivalent is `POST /api/v1/fetch/scaphandre` (JSON body `url`,
+`start`, `end`, `step`, optional `metric`, `timeout_seconds` and identity fields). The
+rendered snapshot's `# TYPE` line matches the metric (counter or gauge), and each stored
+observation records the query URL, PromQL, range and step for idempotent re-fetches. The
+same URL validation, no-redirect rule, timeout, size cap, SSRF and token guidance apply.
 
 ### Correlation and allocation
 
@@ -337,7 +362,7 @@ curl.exe -s -H "Authorization: Bearer $env:TRACECARBON_API_TOKEN" http://127.0.0
 When the token is set:
 
 * Every request under `/api/` and `/v1/` — including `/api/v1/health`, the OTLP receiver
-  and the Kepler fetch route — requires `Authorization: Bearer <token>`. Missing, malformed
+  and the Kepler/Scaphandre fetch routes - requires `Authorization: Bearer <token>`. Missing, malformed
   or wrong credentials receive `401` with `WWW-Authenticate: Bearer realm="TraceCarbon"`
   before the route runs or any body is read. Comparison is constant-time.
 * `/docs`, `/redoc`, `/openapi.json` and the static UI files remain public (the OpenAPI
@@ -369,7 +394,7 @@ Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`
 `correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
 `allocations/summary`, `allocations/by-service`, `allocations/{allocation_id}`,
 `allocation-policies`, `import`,
-`fetch/kepler`,
+`fetch/kepler`, `fetch/scaphandre`,
 `sci/calculate`, `sci/reports`, `sci/reports/{report_id}`,
 `sci/reports/{report_id}/export`, `export/observations`, `export/allocations`,
 `export/unattributed`. OTLP/HTTP is
@@ -447,13 +472,18 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
   windows. The `scaphandre-json` adapter reads the JSON exporter's complete report array
   (epoch-second timestamps, top consumers per report) and requires `--host` for the host
   series. Per-process Scaphandre power is recorded as an `estimated` share of host power
-  in both adapters. Scaphandre live querying is not built in.
-- The Kepler fetcher is verified against its unit stubs and a real Prometheus 3.17.0 range
-  query, not against a live Kepler exporter (which needs a Linux host with RAPL/powercap
-  and eBPF). Its fetch routes (`POST /api/v1/fetch/kepler` and
-  `tracecarbon fetch kepler`) make outbound HTTP requests to operator-supplied URLs. They
-  are covered by the optional bearer token when it is configured; without it they are
-  open like the rest of the API, so restrict them at the network/proxy layer.
+  in both adapters. The Scaphandre Prometheus fetcher queries one supported metric from a
+  Prometheus-compatible endpoint and renders a type-correct snapshot; it was exercised
+  against a synthetic test series scraped by real Prometheus 3.17.0, not a live Scaphandre
+  exporter.
+- The Kepler and Scaphandre fetchers are verified against their unit stubs and a real
+  Prometheus 3.17.0 range query, not against a live Kepler or Scaphandre exporter (which
+  need a Linux host with RAPL/powercap, and eBPF for Kepler). Their fetch routes
+  (`POST /api/v1/fetch/kepler`, `POST /api/v1/fetch/scaphandre`,
+  `tracecarbon fetch kepler`, `tracecarbon fetch scaphandre`) make outbound HTTP requests
+  to operator-supplied URLs. They are covered by the optional bearer token when it is
+  configured; without it they are open like the rest of the API, so restrict them at the
+  network/proxy layer.
 - CodeCarbon 3.3.3 writes CSV timestamps as local wall-clock time with no offset. Pass
   `--utc-offset` (or `utc_offset` in the API) when the producing host is not on UTC, or the
   imported window will be shifted and may not correlate with traces.
@@ -475,8 +505,7 @@ Priorities, not promises or dates. The current state and open risks are in
 
 * **Now (v0.1.x / v0.2):** browser e2e runs in CI against the Compose stack in Chromium
   and Firefox, and locally on Edge. Scaphandre Prometheus-snapshot and JSON-export adapters
-  and a Kepler Prometheus fetcher are available; live querying for Scaphandre is not built
-  in. The
+  and Kepler and Scaphandre Prometheus fetchers are available. The
   versioned allocation policy registry ships `concurrent-equal-share/v1` (default) and
   `cpu-time-weighted/v1` with API listing and CLI/API selection; per-service multi-window
   allocation breakdown (`tracecarbon allocations`, `GET /api/v1/allocations/by-service`)
@@ -487,11 +516,10 @@ Priorities, not promises or dates. The current state and open risks are in
   (CLI + API); operator retention via `tracecarbon prune --older-than` (dry-run, per-table
   counts, orphan cleanup, optional `--vacuum`); web UI allocation-policy selector on trace
   detail, read-only by-service/multi-window breakdown on Services, explicit Kepler fetch
-  form on Integrations and a sidebar API token control (memory + `sessionStorage`, `401`
-  prompt).
-* **Next (v0.2):** harden and document the v0.2 line from real usage; Scaphandre live
-  querying/JSON exporter import; live validation of Scaphandre and Kepler on a Linux host
-  with RAPL/powercap and BTF.
+  form on Integrations, a Scaphandre Prometheus fetch form and a sidebar API token control
+  (memory + `sessionStorage`, `401` prompt).
+* **Next (v0.2):** harden and document the v0.2 line from real usage; live validation of
+  Scaphandre and Kepler on a Linux host with RAPL/powercap and BTF.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; optional cloud-bill reconciliation import kept
   separate from measurement evidence.

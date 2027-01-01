@@ -14,8 +14,8 @@ details behind those statements and the reasoning for the alpha threat model.
 | SQL injection | Dynamic queries | All values bound as parameters; dynamic SQL fragments are fixed strings; column allow-lists only |
 | Cross-site scripting | Telemetry rendered in browser | React escapes text; no `dangerouslySetInnerHTML`; strict CSP on API and bundled-UI responses; `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` |
 | Supply chain | Vulnerable Python/npm packages | Pinned ranges, lockfile for web, `pip-audit` and `npm audit` in CI, Dependabot, dependency review action |
-| Data exfiltration | Tool phones home | The package's only outbound client is the opt-in Kepler fetcher (`fetch.py`, CLI `fetch kepler`, `POST /api/v1/fetch/kepler`), which sends one GET to the operator-supplied Prometheus URL when invoked. Nothing runs on a timer, on startup or during other routes. The UI loads no external fonts, scripts or analytics |
-| Server-side request forgery (SSRF) | Calling the fetch route with an attacker-chosen URL | Fetch is an explicit route, not triggered by imported data or by spans; enable `TRACECARBON_API_TOKEN` and/or restrict `POST /api/v1/fetch/kepler` at the proxy/network layer for shared deployments, and keep the default `127.0.0.1` bind. Only `http`/`https` URLs without credentials, query strings or fragments are accepted; redirects are refused; timeout (default 10 s, max 60 s) and response size (`TRACECARBON_MAX_IMPORT_BYTES`, default 25 MiB) are bounded. Private/loopback addresses are deliberately **not** blocked because a local Prometheus is the normal target; do not expose the fetch route to untrusted callers |
+| Data exfiltration | Tool phones home | The package's only outbound clients are the opt-in Kepler and Scaphandre fetchers (`fetch.py`; CLI `fetch kepler` / `fetch scaphandre`; `POST /api/v1/fetch/kepler` / `POST /api/v1/fetch/scaphandre`), each of which sends exactly one GET for one metric to the operator-supplied Prometheus URL when invoked. Nothing runs on a timer, on startup or during other routes. The UI loads no external fonts, scripts or analytics |
+| Server-side request forgery (SSRF) | Calling a fetch route with an attacker-chosen URL | Fetch is an explicit route, not triggered by imported data or by spans; enable `TRACECARBON_API_TOKEN` and/or restrict `POST /api/v1/fetch/kepler` and `POST /api/v1/fetch/scaphandre` at the proxy/network layer for shared deployments, and keep the default `127.0.0.1` bind. Only `http`/`https` URLs without credentials, query strings or fragments are accepted; redirects are refused; timeout (default 10 s, max 60 s) and response size (`TRACECARBON_MAX_IMPORT_BYTES`, default 25 MiB) are bounded. Private/loopback addresses are deliberately **not** blocked because a local Prometheus is the normal target; do not expose the fetch routes to untrusted callers |
 
 ## Optional API authentication
 
@@ -34,7 +34,7 @@ token value itself is never printed, logged, stored or echoed in responses.
 
 **Scope.** When a token is configured, every request whose path is `/api`, `/api/*`,
 `/v1` or `/v1/*` requires `Authorization: Bearer <token>` — this includes
-`/api/v1/health`, `/api/v1/fetch/kepler`, `/api/v1/import`, allocation/SCI writes and the
+`/api/v1/health`, `/api/v1/fetch/kepler`, `/api/v1/fetch/scaphandre`, `/api/v1/import`, allocation/SCI writes and the
 OTLP receiver `POST /v1/traces`. The check runs in the outermost HTTP middleware before
 routing, dependency resolution or body reading; a rejected OTLP/import request cannot
 store or parse anything. `/docs`, `/redoc`, `/openapi.json` and the static UI files under
@@ -134,14 +134,17 @@ converts them to raw bytes before protobuf JSON parsing, so both encodings work.
   request-size limit on any proxy in front of TraceCarbon for public exposure.
 * List endpoints cap `limit` at 200; search strings cap at 120 characters and escape LIKE
   metacharacters.
-* Outbound fetch (`POST /api/v1/fetch/kepler`, `tracecarbon fetch kepler`): one `GET` to a
-  validated `http`/`https` URL (no credentials in the URL, no query string or fragment on
-  the base, no redirects followed), HTTP timeout bounded to 60 s, response body capped at
-  `TRACECARBON_MAX_IMPORT_BYTES` (checked via `Content-Length` and while reading), JSON
-  parsed in memory and validated as a Prometheus matrix before anything is stored. Error
-  messages from upstream include at most a 300-character body snippet. The request URL,
-  PromQL, range and step are stored as provenance on each imported observation (the URL is
-  stored without credentials, which are refused).
+* Outbound fetch (`POST /api/v1/fetch/kepler` / `tracecarbon fetch kepler`, and
+  `POST /api/v1/fetch/scaphandre` / `tracecarbon fetch scaphandre`): each invocation sends
+  one `GET` to a validated `http`/`https` URL (no credentials in the URL, no query string
+  or fragment on the base, no redirects followed), for one metric, with the HTTP timeout
+  bounded to 60 s and the response body capped at `TRACECARBON_MAX_IMPORT_BYTES` (checked
+  via `Content-Length` and while reading). The JSON is parsed in memory and validated as a
+  Prometheus matrix before anything is stored. Error messages from upstream include at most
+  a 300-character body snippet. The request URL, PromQL, range and step are stored as
+  provenance on each imported observation (the URL is stored without credentials, which
+  are refused). Unsupported Scaphandre metric names are rejected before any request is
+  made.
 
 ## Known gaps (deliberate for alpha)
 

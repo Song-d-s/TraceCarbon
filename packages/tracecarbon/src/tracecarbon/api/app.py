@@ -26,11 +26,13 @@ from ..adapters import AdapterError
 from ..fetch import (
     DEFAULT_KEPLER_METRIC,
     DEFAULT_KEPLER_ZONE,
+    DEFAULT_SCAPHANDRE_METRIC,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_TIMEOUT_SECONDS,
     FetchRequestError,
     FetchUpstreamError,
     fetch_kepler_snapshot,
+    fetch_scaphandre_snapshot,
 )
 from ..otlp import DEFAULT_SPAN_ATTRIBUTE_ALLOWLIST, OtlpParseError, RedactionPolicy, parse_otlp_request
 from ..schemas import (
@@ -51,6 +53,7 @@ from ..service import (
     export_observations_csv,
     export_unattributed_csv,
     import_kepler_fetch,
+    import_scaphandre_fetch,
     import_text,
     list_services,
     list_traces,
@@ -176,6 +179,37 @@ class KeplerFetchRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_window(self) -> KeplerFetchRequest:
+        if self.end <= self.start:
+            raise ValueError("end must be later than start")
+        return self
+
+
+class ScaphandreFetchRequest(BaseModel):
+    """Request body for fetching one Scaphandre metric from a Prometheus-compatible endpoint."""
+
+    url: str = Field(min_length=1, max_length=2048)
+    start: datetime
+    end: datetime
+    step: str = Field(min_length=1, max_length=32)
+    metric: str = Field(default=DEFAULT_SCAPHANDRE_METRIC, min_length=1, max_length=256)
+    timeout_seconds: float = Field(default=DEFAULT_TIMEOUT_SECONDS, gt=0, le=MAX_TIMEOUT_SECONDS)
+    host: str | None = None
+    host_id: str | None = None
+    container_id: str | None = None
+    container_name: str | None = None
+    pod: str | None = None
+    namespace: str | None = None
+    service: str | None = None
+    process_pid: int | None = None
+    source_version: str | None = None
+
+    @field_validator("start", "end")
+    @classmethod
+    def _utc(cls, v: datetime) -> datetime:
+        return ensure_utc(v)
+
+    @model_validator(mode="after")
+    def _check_window(self) -> ScaphandreFetchRequest:
         if self.end <= self.start:
             raise ValueError("end must be later than start")
         return self
@@ -788,6 +822,45 @@ def create_app(
                 max_bytes=MAX_IMPORT_BYTES,
             )
             result = import_kepler_fetch(db, fetched, options=options)
+        except FetchRequestError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FetchUpstreamError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except AdapterError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"fetch": fetched.summary(), "import": result}
+
+    @app.post(
+        "/api/v1/fetch/scaphandre",
+        tags=["measurements"],
+        summary="Fetch one Scaphandre metric from a Prometheus-compatible endpoint and import the snapshot",
+    )
+    def post_fetch_scaphandre(db: DbDep, payload: ScaphandreFetchRequest) -> dict[str, Any]:
+        options = make_identity_options(
+            {
+                "host_name": payload.host,
+                "host_id": payload.host_id,
+                "container_id": payload.container_id,
+                "container_name": payload.container_name,
+                "k8s_pod_name": payload.pod,
+                "k8s_namespace": payload.namespace,
+                "service_name": payload.service,
+                "process_pid": payload.process_pid,
+                "source_version": payload.source_version,
+                "metric": payload.metric,
+            }
+        )
+        try:
+            fetched = fetch_scaphandre_snapshot(
+                url=payload.url,
+                start=payload.start,
+                end=payload.end,
+                step=payload.step,
+                metric=payload.metric,
+                timeout_seconds=payload.timeout_seconds,
+                max_bytes=MAX_IMPORT_BYTES,
+            )
+            result = import_scaphandre_fetch(db, fetched, options=options)
         except FetchRequestError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except FetchUpstreamError as exc:

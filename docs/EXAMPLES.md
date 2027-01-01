@@ -144,6 +144,43 @@ exporter does not write them). Such input is rejected with an explanatory error:
 must come from Prometheus-stored/federated/exported samples with explicit millisecond
 timestamps and at least two samples per series.
 
+#### Fetching a Scaphandre metric from Prometheus
+
+If Prometheus already scrapes Scaphandre, the explicit fetcher issues **one**
+`/api/v1/query_range` request for **one** selected metric, renders a timestamped Prometheus
+snapshot with the matching `# TYPE` (counter or gauge), and imports it through the same
+`scaphandre-prometheus` adapter. This command was exercised against a real Prometheus
+3.17.0 scraping a synthetic test exporter on 2026-12-31; it has not been run against a live
+Scaphandre exporter or RAPL hardware here.
+
+```powershell
+.\.venv\Scripts\tracecarbon.exe fetch scaphandre --url http://127.0.0.1:9090 `
+  --start 2026-03-01T12:00:00Z --end 2026-03-01T12:00:30Z --step 10s `
+  --metric scaph_host_power_microwatts --host demo-host `
+  --db data/examples.db --out data/scaphandre_snapshot.txt
+```
+
+The default metric is `scaph_host_power_microwatts`; the other supported values are
+`scaph_host_energy_microjoules` and `scaph_process_power_consumption_microwatts`. There is
+no `--zone` option and no implicit multi-metric fetch. Host metrics need an identity
+(`--host`/`--host-id` or another identity flag); process metrics can derive identity from
+`pid`/`exe` and container/Kubernetes labels and still accept explicit overrides. The
+rendered snapshot can be re-imported with `import scaphandre-prometheus ... --host
+demo-host`; each observation records `query_url`, `promql`, `query_start`, `query_end` and
+`query_step` in `raw_reference.extra`. `--no-import` writes or prints the snapshot only, and
+`--preview` adds the first 20 imported observations to the JSON summary. The API equivalent
+is:
+
+```powershell
+curl.exe -s -X POST http://127.0.0.1:8420/api/v1/fetch/scaphandre `
+  -H "Content-Type: application/json" `
+  --data-binary '{\"url\":\"http://127.0.0.1:9090\",\"start\":\"2026-03-01T12:00:00Z\",\"end\":\"2026-03-01T12:00:30Z\",\"step\":\"10s\",\"metric\":\"scaph_host_power_microwatts\",\"host\":\"demo-host\"}'
+```
+
+The API uses `process_pid` where the CLI uses `--pid`; invalid input, unsupported metrics
+and snapshots the adapter refuses (for example fewer than two samples per series) return
+`422`, and upstream failures return `502`.
+
 ### Scaphandre JSON exporter (host measured, process estimated)
 
 `examples/scaphandre/scaphandre_export.json` is a **synthetic** JSON export shaped like

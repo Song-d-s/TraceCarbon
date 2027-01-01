@@ -13,17 +13,21 @@ import pytest
 
 from tracecarbon.adapters import AdapterError, ImportOptions
 from tracecarbon.adapters.kepler import parse_kepler
+from tracecarbon.adapters.scaphandre import parse_scaphandre
 from tracecarbon.cli import main
 from tracecarbon.fetch import (
     DEFAULT_KEPLER_METRIC,
+    DEFAULT_SCAPHANDRE_METRIC,
     FetchRequestError,
     FetchUpstreamError,
     build_query,
+    build_scaphandre_query,
     fetch_kepler_snapshot,
+    fetch_scaphandre_snapshot,
     parse_step_seconds,
     render_prometheus_snapshot,
 )
-from tracecarbon.service import import_kepler_fetch, import_text
+from tracecarbon.service import import_kepler_fetch, import_scaphandre_fetch, import_text
 from tracecarbon.storage import Database
 
 START = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
@@ -768,3 +772,574 @@ def test_api_fetch_kepler_enforces_size_cap(client, stub, monkeypatch):
     response = _api_fetch(client, stub)
     assert response.status_code == 502
     assert "exceeds 64 bytes" in response.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Scaphandre Prometheus fetcher
+# ---------------------------------------------------------------------------
+
+
+def scaphandre_host_power_payload() -> dict[str, Any]:
+    return {
+        "status": "success",
+        "data": {
+            "resultType": "matrix",
+            "result": [
+                {
+                    "metric": {
+                        "__name__": "scaph_host_power_microwatts",
+                        "hostname": "demo-host",
+                        "source": "rapl",
+                    },
+                    "values": [
+                        [1772366400, "50000000"],
+                        [1772366415, "60000000"],
+                        [1772366430, "70000000"],
+                    ],
+                },
+            ],
+        },
+    }
+
+
+def scaphandre_host_energy_payload() -> dict[str, Any]:
+    return {
+        "status": "success",
+        "data": {
+            "resultType": "matrix",
+            "result": [
+                {
+                    "metric": {"__name__": "scaph_host_energy_microjoules", "hostname": "demo-host"},
+                    "values": [
+                        [1772366400, "1000000"],
+                        [1772366415, "16000000"],
+                        [1772366430, "46000000"],
+                    ],
+                }
+            ],
+        },
+    }
+
+
+def scaphandre_process_power_payload() -> dict[str, Any]:
+    return {
+        "status": "success",
+        "data": {
+            "resultType": "matrix",
+            "result": [
+                {
+                    "metric": {
+                        "__name__": "scaph_process_power_consumption_microwatts",
+                        "pid": "4321",
+                        "exe": "/usr/bin/python3",
+                        "cmdline": "python3 -m app --token=secret-value",
+                        "container_id": "ctr-1",
+                        "container_names": "/storefront",
+                        "container_runtime": "containerd",
+                        "container_scheduler": "docker",
+                    },
+                    "values": [
+                        [1772366400, "5000000"],
+                        [1772366415, "7500000"],
+                        [1772366430, "10000000"],
+                    ],
+                }
+            ],
+        },
+    }
+
+
+def _scaph_fetch(stub: PrometheusStub, **overrides: Any) -> Any:
+    kwargs: dict[str, Any] = {
+        "url": stub.url,
+        "start": START,
+        "end": END,
+        "step": "15s",
+    }
+    kwargs.update(overrides)
+    return fetch_scaphandre_snapshot(**kwargs)
+
+
+def _scaph_cli_args(
+    stub: PrometheusStub, db: Path, *, step: str = "15s", extra: list[str] | None = None
+) -> list[str]:
+    return [
+        "fetch",
+        "scaphandre",
+        "--url",
+        stub.url,
+        "--start",
+        "2026-03-01T12:00:00Z",
+        "--end",
+        "2026-03-01T12:00:30Z",
+        "--step",
+        step,
+        "--db",
+        str(db),
+        *(extra or []),
+    ]
+
+
+def _scaph_api_fetch(client: Any, stub: PrometheusStub, **overrides: Any) -> Any:
+    payload: dict[str, Any] = {
+        "url": stub.url,
+        "start": "2026-03-01T12:00:00Z",
+        "end": "2026-03-01T12:00:30Z",
+        "step": "15s",
+    }
+    payload.update(overrides)
+    return client.post("/api/v1/fetch/scaphandre", json=payload)
+
+
+def test_fetch_scaphandre_host_power_queries_one_range_and_renders_gauge(stub):
+    stub.set_json(scaphandre_host_power_payload())
+    fetched = _scaph_fetch(stub)
+
+    assert len(stub.requests) == 1
+    request = stub.requests[0]
+    assert request["raw_path"] == "/api/v1/query_range"
+    assert request["query"] == {
+        "query": ["scaph_host_power_microwatts"],
+        "start": ["2026-03-01T12:00:00Z"],
+        "end": ["2026-03-01T12:00:30Z"],
+        "step": ["15s"],
+    }
+    assert fetched.query_url == stub.url + request["path"]
+    assert fetched.promql == "scaph_host_power_microwatts"
+    assert fetched.metric == DEFAULT_SCAPHANDRE_METRIC
+    assert fetched.metric_type == "gauge"
+    assert fetched.step == "15s"
+    assert (fetched.series, fetched.samples, fetched.skipped_non_finite) == (1, 3, 0)
+
+    summary = fetched.summary()
+    assert summary["adapter"] == "scaphandre-prometheus"
+    assert summary["metric"] == "scaph_host_power_microwatts"
+    assert summary["metric_type"] == "gauge"
+    assert summary["promql"] == "scaph_host_power_microwatts"
+    assert summary["query_url"] == fetched.query_url
+    assert summary["query_start"] == "2026-03-01T12:00:00Z"
+    assert summary["query_end"] == "2026-03-01T12:00:30Z"
+    assert summary["query_step"] == "15s"
+    assert summary["series"] == 1
+    assert summary["samples"] == 3
+
+    text = fetched.snapshot
+    assert text.startswith("# TraceCarbon Prometheus text snapshot\n")
+    assert f"# query_url: {fetched.query_url}\n" in text
+    assert "# query: scaph_host_power_microwatts\n" in text
+    assert "# TYPE scaph_host_power_microwatts gauge\n" in text
+    assert "# TYPE scaph_host_power_microwatts counter\n" not in text
+    assert "1772366400000" in text
+
+    observations = parse_scaphandre(text, ImportOptions(host_name="demo-host"))
+    assert [o.value for o in observations] == pytest.approx([50.0, 60.0])
+    assert [o.unit for o in observations] == ["W", "W"]
+    first = observations[0]
+    assert first.adapter == "scaphandre-prometheus"
+    assert first.evidence_class.value == "measured"
+    assert first.method.value == "measured_platform_telemetry"
+    assert first.target.host_name == "demo-host"
+    assert first.period_start == datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+    assert first.period_end == datetime(2026, 3, 1, 12, 0, 15, tzinfo=UTC)
+
+
+def test_fetch_scaphandre_host_energy_uses_counter_type_and_measurable_deltas(stub):
+    stub.set_json(scaphandre_host_energy_payload())
+    fetched = _scaph_fetch(stub, metric="scaph_host_energy_microjoules")
+    assert fetched.metric_type == "counter"
+    assert fetched.promql == "scaph_host_energy_microjoules"
+    assert len(stub.requests) == 1
+    assert "# TYPE scaph_host_energy_microjoules counter\n" in fetched.snapshot
+
+    observations = parse_scaphandre(fetched.snapshot, ImportOptions(host_name="demo-host"))
+    assert [o.value for o in observations] == pytest.approx([15.0, 30.0])
+    assert [o.unit for o in observations] == ["J", "J"]
+    assert observations[0].evidence_class.value == "measured"
+    assert observations[0].method.value == "measured_hardware_counter"
+
+
+def test_fetch_scaphandre_process_power_is_estimated_and_redacts_cmdline(stub):
+    stub.set_json(scaphandre_process_power_payload())
+    fetched = _scaph_fetch(stub, metric="scaph_process_power_consumption_microwatts")
+    assert fetched.metric_type == "gauge"
+    assert "# TYPE scaph_process_power_consumption_microwatts gauge\n" in fetched.snapshot
+    assert "secret-value" in fetched.snapshot
+
+    observations = parse_scaphandre(fetched.snapshot, ImportOptions())
+    assert [o.value for o in observations] == pytest.approx([5.0, 7.5])
+    first = observations[0]
+    assert first.evidence_class.value == "estimated"
+    assert first.method.value == "modeled_estimate"
+    assert first.direct_measurement is False
+    assert first.target.container_id == "ctr-1"
+    assert first.target.container_name == "storefront"
+    assert first.target.process_pid == 4321
+    assert first.hardware["labels"]["cmdline"] == "[redacted]"  # type: ignore[index]
+    assert "secret-value" not in str(first.model_dump())
+
+
+def test_build_scaphandre_query_and_unsupported_metrics():
+    assert build_scaphandre_query("scaph_host_power_microwatts") == "scaph_host_power_microwatts"
+    for metric in ("", "bad-metric{", "kepler_container_cpu_joules_total", "scaph_unknown", "all"):
+        with pytest.raises(FetchRequestError):
+            build_scaphandre_query(metric)
+
+
+def test_fetch_scaphandre_rejects_bad_requests_without_network(stub):
+    cases = [
+        {"url": ""},
+        {"url": "ftp://127.0.0.1:9090"},
+        {"url": "http://127.0.0.1:9090/prom?x=1"},
+        {"metric": "scaph_unknown"},
+        {"metric": "kepler_container_cpu_joules_total"},
+        {"step": "0s"},
+        {"step": "1h"},
+        {"start": END, "end": START},
+        {"timeout_seconds": 0},
+        {"timeout_seconds": 61},
+        {"max_bytes": 0},
+    ]
+    for overrides in cases:
+        with pytest.raises(FetchRequestError):
+            _scaph_fetch(stub, **overrides)
+    assert stub.requests == []
+
+
+def test_fetch_scaphandre_upstream_failures_use_shared_bounded_client(stub):
+    stub.status = 503
+    stub.body = b"prometheus unavailable"
+    with pytest.raises(FetchUpstreamError, match="HTTP 503"):
+        _scaph_fetch(stub)
+
+    stub.set_json({"status": "error", "errorType": "bad_data", "error": "invalid query"})
+    with pytest.raises(FetchUpstreamError, match="bad_data"):
+        _scaph_fetch(stub)
+
+    stub.body = b"not json"
+    with pytest.raises(FetchUpstreamError, match="not valid JSON"):
+        _scaph_fetch(stub)
+
+    stub.set_json({"status": "success", "data": {"resultType": "vector", "result": []}})
+    with pytest.raises(FetchUpstreamError, match="matrix"):
+        _scaph_fetch(stub)
+
+    stub.set_json({"status": "success", "data": {"resultType": "matrix", "result": []}})
+    with pytest.raises(FetchRequestError, match="no series"):
+        _scaph_fetch(stub)
+
+    stub.set_json(
+        {
+            "status": "success",
+            "data": {
+                "resultType": "matrix",
+                "result": [
+                    {
+                        "metric": {"__name__": "scaph_host_power_microwatts"},
+                        "values": [[1772366400, "NaN"], [1772366415, "+Inf"]],
+                    }
+                ],
+            },
+        }
+    )
+    with pytest.raises(FetchRequestError, match="no finite samples"):
+        _scaph_fetch(stub)
+
+    stub.set_json(scaphandre_host_power_payload())
+    with pytest.raises(FetchUpstreamError, match="exceeds 32 bytes"):
+        _scaph_fetch(stub, max_bytes=32)
+
+    stub.redirect = "http://127.0.0.1:1/elsewhere"
+    with pytest.raises(FetchUpstreamError, match="redirect"):
+        _scaph_fetch(stub)
+
+    stub.redirect = None
+    stub.drop_connection = True
+    with pytest.raises(FetchUpstreamError, match="could not reach"):
+        _scaph_fetch(stub, timeout_seconds=1)
+
+
+def test_fetch_scaphandre_times_out(stub):
+    stub.set_json(scaphandre_host_power_payload())
+    stub.delay = 0.4
+    with pytest.raises(FetchUpstreamError, match="timed out"):
+        _scaph_fetch(stub, timeout_seconds=0.15)
+
+
+def test_fetch_scaphandre_requires_host_identity_for_host_series(tmp_path, stub):
+    stub.set_json(scaphandre_host_power_payload())
+    db = Database(tmp_path / "scaph-identity.db")
+    db.migrate()
+    try:
+        fetched = _scaph_fetch(stub)
+        with pytest.raises(AdapterError, match="pass --host"):
+            import_scaphandre_fetch(db, fetched)
+    finally:
+        db.close()
+
+
+def test_import_scaphandre_fetch_records_provenance_and_is_idempotent(tmp_path, stub):
+    stub.set_json(scaphandre_host_energy_payload())
+    db = Database(tmp_path / "scaph-fetch.db")
+    db.migrate()
+    try:
+        fetched = _scaph_fetch(stub, metric="scaph_host_energy_microjoules")
+        options = ImportOptions(host_name="demo-host", service_name="checkout", raw_extra={"custom": "kept"})
+        first = import_scaphandre_fetch(db, fetched, options=options, saved_path="scaph.txt")
+        assert first["inserted"] == 2
+        assert first["duplicates_skipped"] == 0
+        assert first["adapter"] == "scaphandre-prometheus"
+        assert first["evidence_classes"] == ["measured"]
+
+        again = import_scaphandre_fetch(
+            db,
+            _scaph_fetch(stub, metric="scaph_host_energy_microjoules"),
+            options=options,
+            saved_path="scaph.txt",
+        )
+        assert again["inserted"] == 0
+        assert again["duplicates_skipped"] == 2
+
+        observations, total = db.query_observations(source="scaphandre")
+        assert total == 2
+        observation = observations[0]
+        assert observation.target.host_name == "demo-host"
+        assert observation.target.service_name == "checkout"
+        assert observation.raw_reference.source_file == "scaph.txt"
+        extra = observation.raw_reference.extra
+        assert extra["custom"] == "kept"
+        assert extra["query_url"] == fetched.query_url
+        assert extra["promql"] == "scaph_host_energy_microjoules"
+        assert extra["query_start"] == "2026-03-01T12:00:00Z"
+        assert extra["query_end"] == "2026-03-01T12:00:30Z"
+        assert extra["query_step"] == "15s"
+        assert extra["metric"] == "scaph_host_energy_microjoules"
+        assert sorted(o.raw_reference.extra["delta_microjoules"] for o in observations) == pytest.approx(
+            [15_000_000.0, 30_000_000.0]
+        )
+    finally:
+        db.close()
+
+
+def test_cli_fetch_scaphandre_imports_saves_and_is_idempotent(tmp_path, capsys, stub):
+    stub.set_json(scaphandre_host_power_payload())
+    db = tmp_path / "cli-scaph.db"
+    out = tmp_path / "scaph_snapshot.txt"
+    argv = _scaph_cli_args(
+        stub, db, extra=["--host", "demo-host", "--service", "checkout", "--out", str(out), "--preview"]
+    )
+    assert main(argv) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["fetch"]["adapter"] == "scaphandre-prometheus"
+    assert payload["fetch"]["metric"] == "scaph_host_power_microwatts"
+    assert payload["fetch"]["metric_type"] == "gauge"
+    assert payload["fetch"]["promql"] == "scaph_host_power_microwatts"
+    assert payload["fetch"]["series"] == 1
+    assert payload["fetch"]["samples"] == 3
+    assert payload["fetch"]["query_url"] == stub.url + stub.requests[0]["path"]
+    assert payload["import"]["adapter"] == "scaphandre-prometheus"
+    assert payload["import"]["inserted"] == 2
+    assert payload["import"]["evidence_classes"] == ["measured"]
+    assert payload["import"]["preview"][0]["evidence_class"] == "measured"
+    assert payload["snapshot_path"] == str(out)
+    text = out.read_text(encoding="utf-8")
+    assert "# TYPE scaph_host_power_microwatts gauge\n" in text
+    assert "1772366400000" in text
+
+    db2 = Database(tmp_path / "scaph-file.db")
+    db2.migrate()
+    try:
+        reimported = import_text(
+            db2, "scaphandre-prometheus", text, options=ImportOptions(host_name="demo-host")
+        )
+        assert reimported["inserted"] == 2
+    finally:
+        db2.close()
+
+    again = main(
+        _scaph_cli_args(stub, db, extra=["--host", "demo-host", "--service", "checkout", "--out", str(out)])
+    )
+    assert again == 0
+    again_payload = json.loads(capsys.readouterr().out)
+    assert again_payload["import"]["inserted"] == 0
+    assert again_payload["import"]["duplicates_skipped"] == 2
+    assert "preview" not in again_payload["import"]
+
+    check = Database(db)
+    check.migrate()
+    try:
+        observations, total = check.query_observations(source="scaphandre")
+        assert total == 2
+        assert all(o.target.host_name == "demo-host" for o in observations)
+        assert observations[0].raw_reference.extra["query_step"] == "15s"
+        assert observations[0].raw_reference.source_file == out.name
+    finally:
+        check.close()
+
+
+def test_cli_fetch_scaphandre_no_import_and_error_paths(tmp_path, capsys, stub):
+    stub.set_json(scaphandre_host_power_payload())
+    db = tmp_path / "untouched-scaph.db"
+    base = _scaph_cli_args(stub, db, extra=["--no-import"])
+
+    assert main(base) == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("# TraceCarbon Prometheus text snapshot\n")
+    assert "# TYPE scaph_host_power_microwatts gauge\n" in captured.out
+    assert not db.exists()
+
+    out = tmp_path / "saved.txt"
+    assert main([*base, "--out", str(out)]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["imported"] is False
+    assert saved["snapshot_path"] == str(out)
+    assert saved["fetch"]["query_url"].startswith(stub.url + "/api/v1/query_range?")
+    assert not db.exists()
+
+    stub.status = 500
+    stub.body = b"boom"
+    assert main(_scaph_cli_args(stub, db)) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error:" in captured.err and "HTTP 500" in captured.err
+    assert not db.exists()
+
+    stub.set_json(scaphandre_host_power_payload())
+    before = len(stub.requests)
+    assert main(_scaph_cli_args(stub, db, extra=["--metric", "scaph_unknown"])) == 2
+    assert "unsupported" in capsys.readouterr().err
+    assert len(stub.requests) == before
+    assert main(_scaph_cli_args(stub, db, step="bogus")) == 2
+    assert "step" in capsys.readouterr().err
+    assert len(stub.requests) == before
+
+    # Valid fetch without host identity: adapter refuses, nothing stored.
+    assert main(_scaph_cli_args(stub, db)) == 2
+    assert "pass --host" in capsys.readouterr().err
+    assert main(["status", "--db", str(db)]) == 0
+    assert json.loads(capsys.readouterr().out)["observations"] == 0
+
+    bad_out = tmp_path / "missing-dir" / "snap.txt"
+    assert main(_scaph_cli_args(stub, db, extra=["--host", "demo-host", "--out", str(bad_out)])) == 2
+    assert "could not write snapshot" in capsys.readouterr().err
+    assert main(["status", "--db", str(db)]) == 0
+    assert json.loads(capsys.readouterr().out)["observations"] == 0
+
+
+def test_api_fetch_scaphandre_imports_and_records_provenance(client, stub):
+    stub.set_json(scaphandre_host_power_payload())
+    response = _scaph_api_fetch(client, stub, host="demo-host", service="checkout")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["fetch"]["adapter"] == "scaphandre-prometheus"
+    assert body["fetch"]["metric"] == "scaph_host_power_microwatts"
+    assert body["fetch"]["metric_type"] == "gauge"
+    assert body["fetch"]["promql"] == "scaph_host_power_microwatts"
+    assert body["fetch"]["series"] == 1
+    assert body["fetch"]["samples"] == 3
+    assert body["fetch"]["query_url"] == stub.url + stub.requests[0]["path"]
+    assert body["fetch"]["query_step"] == "15s"
+    assert body["import"]["inserted"] == 2
+    assert body["import"]["evidence_classes"] == ["measured"]
+
+    stored = client.get("/api/v1/measurements?source=scaphandre").json()
+    assert stored["total"] == 2
+    item = stored["measurements"][0]
+    extra = item["raw_reference"]["extra"]
+    assert extra["query_url"] == body["fetch"]["query_url"]
+    assert extra["promql"] == "scaph_host_power_microwatts"
+    assert extra["query_start"] == "2026-03-01T12:00:00Z"
+    assert extra["query_end"] == "2026-03-01T12:00:30Z"
+    assert extra["query_step"] == "15s"
+    assert item["target"]["host_name"] == "demo-host"
+    assert item["target"]["service_name"] == "checkout"
+    assert item["evidence_class"] == "measured"
+
+    again = _scaph_api_fetch(client, stub, host="demo-host", service="checkout")
+    assert again.status_code == 200
+    assert again.json()["import"]["inserted"] == 0
+    assert again.json()["import"]["duplicates_skipped"] == 2
+    assert client.get("/api/v1/measurements?source=scaphandre").json()["total"] == 2
+
+
+def test_api_fetch_scaphandre_process_metric_is_estimated_and_redacted(client, stub):
+    stub.set_json(scaphandre_process_power_payload())
+    response = _scaph_api_fetch(client, stub, metric="scaph_process_power_consumption_microwatts")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["fetch"]["metric_type"] == "gauge"
+    assert body["import"]["evidence_classes"] == ["estimated"]
+    stored = client.get("/api/v1/measurements?source=scaphandre").json()
+    assert stored["total"] == 2
+    assert "secret-value" not in json.dumps(stored)
+
+
+def test_api_fetch_scaphandre_validation_errors(client, stub):
+    assert _scaph_api_fetch(client, stub, step="bogus").status_code == 422
+    assert _scaph_api_fetch(client, stub, url="ftp://example.test").status_code == 422
+    assert _scaph_api_fetch(client, stub, url="http://user:pass@example.test").status_code == 422
+    assert _scaph_api_fetch(client, stub, end="2026-03-01T11:00:00Z").status_code == 422
+    assert _scaph_api_fetch(client, stub, start="not-a-date").status_code == 422
+    assert _scaph_api_fetch(client, stub, timeout_seconds=0).status_code == 422
+    assert _scaph_api_fetch(client, stub, timeout_seconds=61).status_code == 422
+    assert _scaph_api_fetch(client, stub, metric="scaph_unknown").status_code == 422
+    assert _scaph_api_fetch(client, stub, metric="kepler_container_cpu_joules_total").status_code == 422
+    assert stub.requests == []
+    assert client.get("/api/v1/measurements").json()["total"] == 0
+
+
+def test_api_fetch_scaphandre_upstream_timeout_size_and_parser_errors(client, stub, monkeypatch):
+    stub.status = 500
+    stub.body = b"boom"
+    upstream = _scaph_api_fetch(client, stub)
+    assert upstream.status_code == 502
+    assert "HTTP 500" in upstream.json()["detail"]
+
+    stub.set_json({"status": "error", "errorType": "bad_data", "error": "nope"})
+    query_error = _scaph_api_fetch(client, stub)
+    assert query_error.status_code == 502
+    assert "bad_data" in query_error.json()["detail"]
+
+    stub.body = b"not json"
+    invalid = _scaph_api_fetch(client, stub)
+    assert invalid.status_code == 502
+    assert "not valid JSON" in invalid.json()["detail"]
+
+    # A host series without any identity option is fetched but the adapter refuses it.
+    stub.set_json(scaphandre_host_power_payload())
+    no_identity = _scaph_api_fetch(client, stub)
+    assert no_identity.status_code == 422
+    assert "pass --host" in no_identity.json()["detail"]
+
+    # A valid response with a single sample per series produces no windows.
+    stub.set_json(
+        {
+            "status": "success",
+            "data": {
+                "resultType": "matrix",
+                "result": [
+                    {
+                        "metric": {"__name__": "scaph_host_power_microwatts", "hostname": "demo-host"},
+                        "values": [[1772366400, "50000000"]],
+                    }
+                ],
+            },
+        }
+    )
+    no_windows = _scaph_api_fetch(client, stub, host="demo-host")
+    assert no_windows.status_code == 422
+    assert "no Scaphandre observations" in no_windows.json()["detail"]
+    assert client.get("/api/v1/measurements").json()["total"] == 0
+
+    stub.set_json(scaphandre_host_power_payload())
+    stub.delay = 0.4
+    timed_out = _scaph_api_fetch(client, stub, host="demo-host", timeout_seconds=0.15)
+    assert timed_out.status_code == 502
+    assert "timed out" in timed_out.json()["detail"]
+
+    from tracecarbon.api import app as app_module
+
+    stub.delay = 0.0
+    monkeypatch.setattr(app_module, "MAX_IMPORT_BYTES", 64)
+    too_big = _scaph_api_fetch(client, stub, host="demo-host")
+    assert too_big.status_code == 502
+    assert "exceeds 64 bytes" in too_big.json()["detail"]

@@ -113,7 +113,8 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
 * **Context:** Telemetry may contain personal or secret data; an alpha tool should not
   pretend to be a multi-tenant identity system.
 * **Decision:** Default bind `127.0.0.1`, no auth, no unsolicited outbound network calls
-  (the only outbound client is the explicitly invoked Kepler fetcher in ADR-014), store only
+  (the only outbound clients are the explicitly invoked Kepler fetcher in ADR-014 and
+  Scaphandre fetcher in ADR-020), store only
   allow-listed span and resource attributes (sensitive key patterns always dropped, values
   truncated to 512 chars), cap import size at 25 MB in the API (`TRACECARBON_MAX_IMPORT_BYTES`
   documents the intent; the API constant is enforced in `api/app.py`), cap list pages at
@@ -323,3 +324,40 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   Because the token is in the page's memory, same-page scripts could read it, so CSP still
   matters and this does not replace TLS or per-user identity. Users who share a browser
   profile should use **Forget** when done.
+
+## ADR-020: Scaphandre live fetch queries one explicit metric and leaves evidence to the adapter
+
+* **Status:** Accepted (v0.2).
+* **Context:** Scaphandre v1.0.3 exposes host energy (counter), host power (gauge) and
+  per-process power (gauge) on one `/metrics` endpoint, with overlapping meanings and
+  different evidence strength: host energy and host power are platform measurements while
+  per-process power is Scaphandre's modelled CPU-share estimate. A live fetch that pulled
+  every metric or auto-selected one could silently mix those classes, double-count host
+  and process energy, or store a different metric than the operator asked for. The Kepler
+  fetcher (ADR-014) already established the bounded one-query pattern and snapshot
+  rendering that the pure adapters consume.
+* **Decision:** Add `fetch_scaphandre_snapshot` beside the Kepler fetcher using the same
+  shared validation and bounded HTTP client. Each invocation issues exactly **one**
+  `GET <base>/api/v1/query_range` for exactly one metric selected by the operator, with no
+  label selector and no `zone` argument; only `scaph_host_power_microwatts` (default),
+  `scaph_host_energy_microjoules` and `scaph_process_power_consumption_microwatts` are
+  accepted. `SCAPHANDRE_METRIC_TYPES` maps them to Prometheus `gauge`/`counter` and
+  `render_prometheus_snapshot` stamps the matching `# TYPE`; any other name (including
+  `all`, `*` or Kepler metrics) raises `FetchRequestError` before any network I/O.
+  `ScaphandreFetchResult.provenance()` records the same five query fields as Kepler, and
+  `service.import_scaphandre_fetch` pins `metric`, merges the provenance into the adapter's
+  `raw_extra`, and then calls the unchanged pure `scaphandre-prometheus` adapter; the
+  adapter merges `raw_extra` into each observation's `raw_reference.extra` and remains the
+  sole owner of evidence classification and identity resolution. CLI `fetch scaphandre`
+  takes identity flags (no `--zone`); API `POST /api/v1/fetch/scaphandre` takes the same
+  fields in snake_case (`process_pid`) and returns `{"fetch", "import"}`, mapping request or
+  adapter refusal to `422` and upstream failure to `502`.
+* **Consequences:** Operators cannot fetch multiple Scaphandre metrics in one call or sum
+  overlapping host/process series implicitly; they choose the metric explicitly and any
+  aggregation stays a separate, labelled operation. Host series still need an explicit host
+  identity option (or another identity), and Prometheus must already store scrape
+  timestamps because raw Scaphandre `/metrics` has none. A range that yields fewer than two
+  samples per series fetches successfully but fails import without storing rows. The route
+  shares the Kepler fetcher's SSRF boundary and optional bearer-token gate. It was exercised
+  against a real Prometheus 3.17.0 server scraping a synthetic test series on 2026-12-31,
+  not against a live Scaphandre exporter (this environment lacks RAPL/powercap).

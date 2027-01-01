@@ -42,12 +42,12 @@ below are copied from real runs, not projections.
 
 | Command | Result |
 |---|---|
-| `python -m pytest -q --cov=tracecarbon --cov-report=term --cov-precision=2` | **320 passed**, 1 warning, **95.95 %** coverage (after the Scaphandre JSON exporter pass; before it: 313 passed / 96.16 % after the export/retention/UI pass; optional API authentication pass: 276 passed / 96.02 %; multi-window allocation breakdown pass: 251 passed / 95.72 %; allocation-policy pass: 241 passed / 95.61 %; real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
+| `python -m pytest -q --cov=tracecarbon --cov-report=term --cov-precision=2` | **335 passed**, 1 warning, **96.04 %** coverage (after the Scaphandre live fetch pass; before it: 320 passed / 95.95 % after the Scaphandre JSON exporter pass; 313 passed / 96.16 % after the export/retention/UI pass; optional API authentication pass: 276 passed / 96.02 %; multi-window allocation breakdown pass: 251 passed / 95.72 %; allocation-policy pass: 241 passed / 95.61 %; real-world validation pass: 229 passed / 95.51 %; Kepler fetcher pass: 220 passed / 95.39 %; Scaphandre pass: 158 passed / 95 %; v0.1.0: 150 passed / 95.05 %) |
 | `python -m ruff check packages tests apps/demo-service deploy/demo-measurements` | Clean (`All checks passed!`). CI runs the same paths |
 | `python -m ruff format --check packages tests apps/demo-service deploy/demo-measurements` | Clean (`47 files already formatted`). Enforced in CI |
 | `python -m mypy packages/tracecarbon/src` | `Success: no issues found in 26 source files` |
 | `python -m pip_audit --skip-editable` | `No known vulnerabilities found`. Note: the first run flagged the venv's bundled `setuptools 65.5.0` (a pre-existing toolchain package, not a project dependency); after upgrading `setuptools` in the local venv the audit was clean |
-| `python -m pip wheel . --no-deps` | Built `tracecarbon-0.1.0-py3-none-any.whl` (94,414 bytes after the Kepler fetcher; 87,299 bytes after the Scaphandre adapter); the wheel contains every package module (core, adapters incl. `scaphandre.py`, `fetch.py`, API, CLI, demo). The v0.1.0 pass built an 80,268-byte wheel |
+| `python -m pip wheel . --no-deps` | Built `tracecarbon-0.1.0-py3-none-any.whl` (122,124 bytes after the Scaphandre live fetch; 94,414 bytes after the Kepler fetcher; 87,299 bytes after the Scaphandre adapter); the wheel contains every package module (core, adapters incl. `scaphandre.py`, `fetch.py`, API, CLI, demo). The v0.1.0 pass built an 80,268-byte wheel |
 | Clean-install check | Installed the rebuilt wheel with `[api,demo]` extras into a **fresh venv** under the temp directory. `tracecarbon --version` (0.1.0) and `demo seed` worked. An earlier pass on the same wheel layout also started `serve` and got `GET /api/v1/health` (`status: ok`, 5,602 spans, 10 observations); the earlier pass imported a Kepler snapshot as well |
 
 The single pytest warning is the upstream Starlette/httpx deprecation notice for
@@ -312,8 +312,66 @@ objects with `host` (`consumption` in microwatts, epoch-second `timestamp`, `com
   import; re-importing the same snapshot is idempotent.
 * **Not executed:** this adapter has not been run against output from a live Scaphandre
   daemon (no RAPL/powercap on this WSL2 host); it is verified against the v1.0.3 exporter
-  source schema and the synthetic fixture only. Scaphandre live Prometheus querying is not
-  implemented.
+  source schema and the synthetic fixture only. Scaphandre live Prometheus querying was not
+  yet implemented at the end of this pass; the live fetch pass below adds it.
+
+### Scaphandre live Prometheus fetcher pass (2026-12-31)
+
+Added the explicit one-shot Scaphandre fetcher (`fetch.fetch_scaphandre_snapshot`),
+`tracecarbon fetch scaphandre`, `POST /api/v1/fetch/scaphandre`, and a **Fetch a Scaphandre
+snapshot** panel on the Integrations page (Kepler/Scaphandre source switch; only one form
+is mounted at a time). Existing `render_prometheus_snapshot` accepts a validated
+`metric_type` so rendered `# TYPE` lines are `counter` or `gauge`; Kepler request shape,
+`User-Agent: tracecarbon-kepler-fetch`, provenance and tests are unchanged (Scaphandre uses
+`User-Agent: tracecarbon-scaphandre-fetch`).
+
+* **One explicit metric per fetch:** `DEFAULT_SCAPHANDRE_METRIC` is
+  `scaph_host_power_microwatts`; `SCAPHANDRE_METRIC_TYPES` accepts only
+  `scaph_host_energy_microjoules` (counter), `scaph_host_power_microwatts` (gauge) and
+  `scaph_process_power_consumption_microwatts` (gauge). `build_scaphandre_query` rejects
+  `all`, `*`, Kepler names and unknown names with `FetchRequestError` before any network
+  I/O; there is no implicit multi-metric fan-out and no `zone` field or `--zone` flag.
+* **One bounded request:** exactly one `GET <base>/api/v1/query_range` with
+  `query=<metric>`, RFC 3339 UTC `start`/`end`, explicit `step` and the same URL rules, no
+  redirects, timeout cap (60 s), size cap (`TRACECARBON_MAX_IMPORT_BYTES`) and matrix
+  validation as Kepler. Non-finite samples are skipped and counted; `series` counts series
+  with finite samples and `samples` counts rendered raw samples.
+* **Adapter-owned evidence:** `service.import_scaphandre_fetch` pins
+  `metric=fetched.metric`, records `source_file` when a snapshot was saved, merges
+  `raw_extra` (including the two provenance keys) and calls `import_text(...,
+  "scaphandre-prometheus", ...)`. The adapter now merges `options.raw_extra` into
+  `raw_reference.extra` for all three branches (its own keys win on clash); evidence stays
+  `measured` for host power/energy and `estimated` for process power, and `cmdline` labels
+  are redacted exactly as in file import. Provenance keys are `query_url`, `promql`,
+  `query_start`, `query_end`, `query_step`.
+* **Identity and errors:** host metrics still require `--host`/`--host-id` (CLI) or
+  `host`/`host_id` (API); process metrics can derive identity from `pid`/`exe` or explicit
+  options (API field is `process_pid`). Invalid requests, unsupported metrics and adapter
+  refusals (for example fewer than two samples per series, or a missing host identity)
+  return API `422` / CLI exit 2 without storing rows; upstream failures return API `502` /
+  CLI exit 2. `--out`, `--no-import`, `--preview` and their JSON shapes mirror Kepler.
+* **Tests:** 17 Scaphandre fetch tests appended to `tests/test_fetch.py` (77 in that file,
+  335 Python tests total) cover gauge/counter rendering, one-request range round trip,
+  estimated process power with cmdline redaction, rejected metrics/requests without
+  network, upstream/redirect/size/timeout failures, missing host identity, provenance
+  merge/idempotent re-import, CLI paths and API paths; `tests/test_auth.py` checks the
+  route is gated before validation. Two web tests bring Vitest to 24, covering form switch,
+  client validation, payload, summary, process metric selection and upstream error.
+* **Real Prometheus check (2026-12-31):** a `prom/prometheus` **3.17.0** container
+  (`revision 09044a3c117f4690a75518ae0ef591a9c7181939`) scraped a temporary synthetic test
+  exporter serving `scaph_host_power_microwatts` = 50,000,000 µW at 1 s intervals. Running
+  `tracecarbon fetch scaphandre --metric scaph_host_power_microwatts --step 1s --host
+  prom-test-host` for a 8 s window returned 1 series / 5 samples, rendered `# TYPE ...
+  gauge`, and imported 4 one-second **measured** power windows into a temporary database;
+  the saved snapshot re-imported idempotently. The series was synthetic, the server was
+  not a Scaphandre exporter and no RAPL hardware was involved.
+* **Not executed:** no live Scaphandre exporter run (this WSL2 host has no RAPL/powercap to
+  produce those metrics). `POST /api/v1/fetch/scaphandre` was not exercised through the
+  Compose stack or a live external Prometheus beyond the CLI check above.
+* **Docs:** README, `docs/EXAMPLES.md`, `docs/MEASUREMENT_AND_ATTRIBUTION.md`,
+  `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `SECURITY.md`,
+  `docs/STANDARDS_AND_COMPATIBILITY.md`, `docs/RESEARCH.md`, ADR-020 and `CHANGELOG.md`
+  updated.
 
 ### Kepler HTTP snapshot fetcher pass (2026-12-29)
 
@@ -666,12 +724,12 @@ log):
 | Storage and service layer | `tests/` | Migrations, idempotent import, pagination/filter edges, empty database, series coverage gaps (merging half-open windows, truncation), correlated-trace projection |
 | Compose / CI smoke | `.github/workflows/ci.yml` | Build, Trivy scan, compose config, full Compose stack on the runner (feeder exit 0, health counts, 4 live traces, complete synthetic SCI report), teardown |
 | Adapters | `tests/` | CodeCarbon CSV, PowerJoular system/process CSV (incl. `-1.0000` sentinel skipping, all-sentinel refusal, other negatives rejected), Kepler Prometheus deltas and zone selection (plus one-pass escape round-trip), Scaphandre timestamped Prometheus snapshots (host counter/gauge `measured`, process gauge `estimated`, metric filter/`all`, untimestamped and malformed input rejected, label identity mapping, `cmdline`/credential-like label redaction), Scaphandre JSON exporter report arrays (host `measured` power, consumers `estimated` process power, container/pid identity mapping and option overrides, metric filter, duplicate/non-increasing/gap handling, malformed shape and incomplete-array rejection, `cmdline` always redacted), generic JSON, synthetic fixture, planned adapters rejected, every available adapter's `sample_command` imports with its own id, `utc_offset` validation and its effect on naive CodeCarbon/PowerJoular/generic-JSON timestamps (explicit offsets and Unix epochs unchanged) |
-| Kepler fetcher | `tests/test_fetch.py` | Step/duration and URL validation without network; stub `/api/v1/query_range` request shape and matrix rendering; NaN/Inf skipping; labels with quotes/backslashes/newlines round-trip through the Kepler parser; HTTP error, Prometheus error, invalid JSON, non-matrix, size cap, timeout, dropped connection, refused redirect; deterministic provenance in `raw_reference.extra` and idempotent re-fetch; `--out` / `--no-import` and re-import of the saved snapshot; CLI exit codes and API `200`/`422`/`502` paths |
+| Prometheus fetchers | `tests/test_fetch.py` | Kepler: step/duration and URL validation without network; stub `/api/v1/query_range` request shape and matrix rendering; NaN/Inf skipping; labels with quotes/backslashes/newlines round-trip through the Kepler parser; HTTP error, Prometheus error, invalid JSON, non-matrix, size cap, timeout, dropped connection, refused redirect; deterministic provenance in `raw_reference.extra` and idempotent re-fetch; `--out` / `--no-import` and re-import of the saved snapshot; CLI exit codes and API `200`/`422`/`502` paths. Scaphandre: only three supported metrics accepted (invalid, `all`, `*`, Kepler names rejected before network); one query for one metric with no zone; gauge/counter `# TYPE`; process metric `estimated` with cmdline redacted; missing host identity refused; upstream/redirect/size/timeout errors; provenance merge and idempotent re-fetch; CLI and API paths |
 | CSV export | `tests/test_export.py` | Fixed column order for the three separate kinds, CSV quoting of commas/quotes/newlines/non-ASCII/JSON, header-only empty exports, deterministic ordering, allocation join with policy/weight source, current-state policy isolation, unknown policy/enum 422, window/source/service/type filters, inverted window, API headers/401/OpenAPI, CLI stdout/file/`-`/errors |
 | Retention | `tests/test_retention.py` | `parse_duration` units and rejections incl. overflow, `cutoff_from_now` naive/aware, strict-age boundary, dry-run counts equal actual, orphan cleanup, per-table deletion incl. runs/reports/attributed/unattributed, transactional idempotence, empty DB, `--vacuum`, CLI dry-run/real and exit-2 paths |
-| API | `tests/test_api.py`, `tests/test_fetch.py`, `tests/test_auth.py`, `tests/test_export.py` | All `/api/v1/*` routes incl. single-allocation lookup, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, `utc_offset` form field and 422 on invalid offsets, Scaphandre import evidence split and untimestamped rejection, `POST /api/v1/fetch/kepler` success/validation/upstream/parser error mapping, OTLP endpoint, measurement detail coverage/correlation, optional bearer auth, export CSV routes |
-| CLI | `tests/test_cli.py`, `tests/test_fetch.py`, `tests/test_export.py`, `tests/test_retention.py` | Seed, import (file and stdin), `TRACECARBON_MAX_IMPORT_BYTES` enforcement (exit 2), `fetch kepler` (import, `--out`, `--no-import`, error exits), correlate, allocate, allocations, SCI, status, serve, export CSV, prune with dry-run/vacuum |
-| Web unit tests | `apps/web` (Vitest) | Formatting helpers, API client, component behaviour, coverage-gap notice and correlated-trace link; policy selector request/notice, mixed-policy breakdown and filter validation, Kepler fetch success/failure, bearer header injection/refetch, token validation, 401 prompt and recovery |
+| API | `tests/test_api.py`, `tests/test_fetch.py`, `tests/test_auth.py`, `tests/test_export.py` | All `/api/v1/*` routes incl. single-allocation lookup, 404/413/422 paths, CSP header on API/UI and its absence on `/docs`, import size limit, `utc_offset` form field and 422 on invalid offsets, Scaphandre import evidence split and untimestamped rejection, `POST /api/v1/fetch/kepler` and `POST /api/v1/fetch/scaphandre` success/validation/upstream/parser error mapping, OTLP endpoint, measurement detail coverage/correlation, optional bearer auth (incl. both fetch routes), export CSV routes |
+| CLI | `tests/test_cli.py`, `tests/test_fetch.py`, `tests/test_export.py`, `tests/test_retention.py` | Seed, import (file and stdin), `TRACECARBON_MAX_IMPORT_BYTES` enforcement (exit 2), `fetch kepler` and `fetch scaphandre` (import, `--out`, `--no-import`, error exits), correlate, allocate, allocations, SCI, status, serve, export CSV, prune with dry-run/vacuum |
+| Web unit tests | `apps/web` (Vitest) | Formatting helpers, API client, component behaviour, coverage-gap notice and correlated-trace link; policy selector request/notice, mixed-policy breakdown and filter validation, Kepler fetch success/failure, Scaphandre form switch/validation/process metric/upstream failure, bearer header injection/refetch, token validation, 401 prompt and recovery |
 | UI e2e | `apps/web/e2e/ui-check.mjs` | Routes, interactions, synthetic labels, console errors, axe accessibility at desktop and mobile widths |
 
 All automated fixtures are deterministic and synthetic; no test touches live hardware, a
@@ -684,9 +742,9 @@ Prometheus are recorded in §3 and are not part of the automated suite.
   WSL2 kernel has no `/sys/class/powercap` (Scaphandre 1.0.2 panicked with "Couldn't find
   intel_rapl modules") and no `/proc/sys/kernel/btf/vmlinux` (Kepler needs eBPF/BTF). Their
   adapters are still verified against format-faithful synthetic snapshots only, not against
-  their live output. The Kepler *fetcher* was run against a real Prometheus 3.17.0 server
-  serving a test exporter (§3), not against Kepler itself, and the fetch route is still not
-  exercised in the Compose stack.
+  their live output. The Kepler and Scaphandre *fetchers* were run against a real Prometheus
+  3.17.0 server serving synthetic test series (§3), not against the exporters themselves,
+  and neither fetch route is exercised in the Compose stack.
 * **WebKit/Safari.** Browser checks now run on Microsoft Edge, Playwright Chromium and
   Playwright Firefox (locally and in CI against the Compose stack), but Safari/WebKit is not
   exercised.
@@ -760,17 +818,22 @@ Prometheus are recorded in §3 and are not part of the automated suite.
    adapter only accepts Prometheus-stored/exported samples with explicit timestamps and
    refuses untimestamped scrapes with an explanation. Scaphandre's JSON exporter output is
    imported by `tracecarbon import scaphandre-json` (complete JSON report array; host
-   measured power, top consumers estimated power, `cmdline` always redacted); Scaphandre
-   live fetching is not implemented. Per-process Scaphandre power is Scaphandre's CPU-usage-share
+   measured power, top consumers estimated power, `cmdline` always redacted), and a
+   one-metric live fetch is available as `tracecarbon fetch scaphandre` /
+   `POST /api/v1/fetch/scaphandre` (host power default, host energy counter, or process
+   power gauge; one bounded `query_range` request, no implicit fan-out or zone; verified
+   against a synthetic series on a real Prometheus 3.17.0, not a live Scaphandre exporter).
+   Per-process Scaphandre power is Scaphandre's CPU-usage-share
    estimate and is stored as `estimated` (`modeled_estimate`, quality `low`), not as a
    direct measurement. Green Metrics Tool and Spanergy adapters are listed as `planned`
    with no parser.
-   **Fetch SSRF boundary:** `POST /api/v1/fetch/kepler` makes the TraceCarbon process issue
-   an HTTP GET to a caller-supplied URL. It is covered by `TRACECARBON_API_TOKEN` when auth
+   **Fetch SSRF boundary:** `POST /api/v1/fetch/kepler` and
+   `POST /api/v1/fetch/scaphandre` make the TraceCarbon process issue an HTTP GET to a
+   caller-supplied URL. They are covered by `TRACECARBON_API_TOKEN` when auth
    is enabled, but without that token anyone who can reach the API can ask it to probe
    internal HTTP hosts. Keep the default `127.0.0.1` bind, enable the token and/or restrict
-   the route at a reverse proxy for shared deployments, and do not expose it to untrusted
-   networks. Only `http`/`https` URLs are accepted; credentials in
+   the routes at a reverse proxy for shared deployments, and do not expose them to
+   untrusted networks. Only `http`/`https` URLs are accepted; credentials in
    URLs, redirects, query strings on the base URL, responses over `TRACECARBON_MAX_IMPORT_BYTES`
    (default 25 MiB) and fetch durations over 60 s are refused. Private-address blocking is
    deliberately not applied because local Prometheus endpoints are the primary use case.
@@ -879,13 +942,15 @@ DURATION [--now] [--dry-run] [--vacuum]`, ADR-018); the web UI gaps (sidebar API
 control with memory + `sessionStorage`, bearer header injection, 401 prompt and
 refetch-on-change, ADR-019; trace allocation-policy selector; Services read-only
 by-service/multi-window breakdown with policy separation, unattributed and unallocated
-tables; Integrations explicit Kepler fetch form; dynamic Overview policy copy); and the
-`scaphandre-json` adapter for Scaphandre v1.0.3's JSON exporter report array. All are
-covered by tests (320 Python, 22 Vitest), the CHANGELOG entry above and the CI run recorded in §3.
+tables; Integrations Kepler fetch form and Scaphandre fetch form; dynamic Overview policy
+copy); the `scaphandre-json` adapter for Scaphandre v1.0.3's JSON exporter report array;
+and Scaphandre live Prometheus fetching (`tracecarbon fetch scaphandre`,
+`POST /api/v1/fetch/scaphandre`, one selected metric per request). All are covered by
+tests (335 Python, 24 Vitest), the CHANGELOG entry above and the CI run recorded in §3.
 
 Remaining work is verification and optional follow-ups, not promised features: run the
 Scaphandre adapters and Kepler exporter against a real Linux host with RAPL/powercap and
-BTF (blocked on this WSL2 machine); optional Scaphandre live querying; optional
-WebKit/Safari browser coverage; decide whether historical per-run allocation exports or a
-scheduled retention wrapper are worth adding. Documentation-only updates are not a task;
-each change ships with tests, an updated CHANGELOG entry and a green CI run recorded here.
+BTF (blocked on this WSL2 machine); optional WebKit/Safari browser coverage; decide whether
+historical per-run allocation exports or a scheduled retention wrapper are worth adding.
+Documentation-only updates are not a task; each change ships with tests, an updated
+CHANGELOG entry and a green CI run recorded here.

@@ -14,7 +14,7 @@ from .adapters import AdapterError, ImportOptions, adapter_info
 from .allocation import AllocationPolicyError, allocate, get_policy, policy_registry_info
 from .correlation import correlate_span
 from .export import allocations_csv, observations_csv, unattributed_csv
-from .fetch import KeplerFetchResult
+from .fetch import KeplerFetchResult, ScaphandreFetchResult
 from .schemas import (
     ALLOCATION_BASIS,
     ALLOCATION_POLICY_ID,
@@ -42,6 +42,7 @@ __all__ = [
     "export_observations_csv",
     "export_unattributed_csv",
     "import_kepler_fetch",
+    "import_scaphandre_fetch",
     "ingest_observations",
     "list_services",
     "list_traces",
@@ -146,6 +147,29 @@ def import_kepler_fetch(
         raw_extra={**base.raw_extra, **fetched.provenance()},
     )
     return import_text(db, "kepler-prometheus", fetched.snapshot, options=opts)
+
+
+def import_scaphandre_fetch(
+    db: Database,
+    fetched: ScaphandreFetchResult,
+    *,
+    options: ImportOptions | None = None,
+    saved_path: str | None = None,
+) -> dict[str, Any]:
+    """Import a fetched Scaphandre snapshot through the same pure parser as file import.
+
+    The chosen metric is pinned from the fetch result. Fetch provenance (query
+    URL, PromQL, range and step) is merged into each observation's
+    ``raw_reference.extra``; the adapter's own fields win on key clashes.
+    """
+    base = options or ImportOptions()
+    opts = replace(
+        base,
+        metric=fetched.metric,
+        source_file=saved_path if saved_path is not None else base.source_file,
+        raw_extra={**base.raw_extra, **fetched.provenance()},
+    )
+    return import_text(db, "scaphandre-prometheus", fetched.snapshot, options=opts)
 
 
 def _observation_brief(o: MeasurementObservation) -> dict[str, Any]:

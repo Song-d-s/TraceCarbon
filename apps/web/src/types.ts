@@ -648,3 +648,22 @@ export interface KeplerFetchResponse {
   fetch: KeplerFetchSummary;
   import: ImportResult;
 }
+
+export interface ScaphandreFetchSummary {
+  adapter: string;
+  metric: string;
+  metric_type: 'counter' | 'gauge' | string;
+  query_url: string;
+  promql: string;
+  query_start: string;
+  query_end: string;
+  query_step: string;
+  series: number;
+  samples: number;
+  skipped_non_finite: number;
+}
+
+export interface ScaphandreFetchResponse {
+  fetch: ScaphandreFetchSummary;
+  import: ImportResult;
+}

@@ -73,12 +73,12 @@ behaviour. `utc_offset` does not change the stored schema: windows are always st
 UTC. The option is validated on `ImportOptions` creation, so a malformed value is API `422`
 and CLI exit 2 before any parsing.
 
-### Kepler HTTP snapshot fetcher (`fetch.py`, CLI `fetch kepler`, `POST /api/v1/fetch/kepler`)
+### Prometheus HTTP snapshot fetchers (`fetch.py`; Kepler `fetch kepler` / `POST /api/v1/fetch/kepler`, Scaphandre `fetch scaphandre` / `POST /api/v1/fetch/scaphandre`)
 
-The fetcher is deliberately **not** an adapter. It is the only outbound network code in the
-package, and it converts a Prometheus-compatible `/api/v1/query_range` response into the
-same timestamped Prometheus text snapshot a user could save and import by hand, which is
-then parsed by the unchanged `kepler-prometheus` adapter.
+Fetchers are deliberately **not** adapters. They are the only outbound network code in the
+package (Kepler and Scaphandre), and each converts a Prometheus-compatible
+`/api/v1/query_range` response into the same timestamped Prometheus text snapshot a user
+could save and import by hand, which is then parsed by the unchanged pure adapter.
 
 * **Request:** exactly one `GET <base>/api/v1/query_range` with `query=<metric>{zone="<zone>"}`
   (default `kepler_container_cpu_joules_total`, default zone `package`), RFC 3339 UTC
@@ -118,6 +118,42 @@ then parsed by the unchanged `kepler-prometheus` adapter.
   therefore return a valid response with no usable windows. The fetcher does not paginate,
   query multiple zones, or compute power — it converts counter deltas to energy in joules,
   exactly like the file adapter.
+
+### Scaphandre HTTP snapshot fetcher (`fetch.py`, CLI `fetch scaphandre`, `POST /api/v1/fetch/scaphandre`)
+
+The Scaphandre path reuses the same bounded HTTP client (`_http_get_text`, no redirects,
+timeout max 60 s, `TRACECARBON_MAX_IMPORT_BYTES` response cap) and the same range/step
+validation as Kepler. It differs in three ways:
+
+* **One explicit metric per fetch:** the operator selects exactly one of
+  `scaph_host_power_microwatts` (default), `scaph_host_energy_microjoules` or
+  `scaph_process_power_consumption_microwatts`. The fetcher issues **one** `GET
+  <base>/api/v1/query_range` with `query=<metric>` (no label selector, no `zone`). There is
+  no implicit fan-out across metrics; an unsupported metric name is a request error
+  (`422` / CLI exit 2) raised before any network I/O. This deliberately avoids summing
+  overlapping host/process series or guessing which of Scaphandre's metrics the operator
+  wants.
+* **Correct snapshot type:** `scaph_host_energy_microjoules` is rendered with `# TYPE
+  <metric> counter`; the two power gauges are rendered with `# TYPE <metric> gauge`.
+  Labels, escaping, sorted series, millisecond timestamps, non-finite skipping and headers
+  (`query_url`, `query`, `start`, `end`, `step`) are identical to the Kepler renderer.
+* **Provenance and import semantics:** `ScaphandreFetchResult.provenance()` stores
+  `query_url`, `promql`, `query_start`, `query_end` and `query_step` in
+  `raw_reference.extra`, merged under the adapter's own keys by
+  `service.import_scaphandre_fetch`. The snapshot is imported through the unchanged
+  `scaphandre-prometheus` adapter in `scaphandre.py`, so evidence class is decided there:
+  host power is `measured` / `measured_platform_telemetry` (gauge, medium), host energy is
+  `measured` / `measured_hardware_counter` (counter deltas, medium), and per-process power
+  is `estimated` / `modeled_estimate` (gauge, low, `direct_measurement=false`).
+* **Identity:** Scaphandre's Prometheus series do not carry a host identity label, so host
+  metrics require `--host`/`--host-id` (CLI) or `host`/`host_id` (API); process metrics can
+  derive identity from `pid`/`exe` and optional container/Kubernetes labels. Explicit
+  identity options override labels. Identity resolution stays in the adapter.
+* **Limits:** at least two timestamped samples per series are required, so a range/step
+  returning one sample per series fetches successfully but fails import (`422` / exit 2).
+  A raw Scaphandre `/metrics` scrape still has no timestamps; the fetcher relies on
+  Prometheus storing scrape timestamps. `cmdline` and credential-like labels are redacted
+  by the adapter. The fetcher sends `User-Agent: tracecarbon-scaphandre-fetch`.
 
 ### Scaphandre identity and label handling
 

@@ -484,6 +484,7 @@ def parse_scaphandre(text: str, options: ImportOptions) -> list[MeasurementObser
                             row=start_sample.line,
                             imported_from=ADAPTER_ID,
                             extra={
+                                **options.raw_extra,
                                 "metric": metric,
                                 "labels": sanitized,
                                 "counter_start_microjoules": start_sample.value,
@@ -564,6 +565,7 @@ def parse_scaphandre(text: str, options: ImportOptions) -> list[MeasurementObser
                         row=start_sample.line,
                         imported_from=ADAPTER_ID,
                         extra={
+                            **options.raw_extra,
                             "metric": metric,
                             "labels": sanitized,
                             "raw_value_microwatts": start_sample.value,

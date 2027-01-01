@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,10 +18,12 @@ from .allocation import DEFAULT_POLICY_ID, AllocationPolicyError, allocation_pol
 from .fetch import (
     DEFAULT_KEPLER_METRIC,
     DEFAULT_KEPLER_ZONE,
+    DEFAULT_SCAPHANDRE_METRIC,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_TIMEOUT_SECONDS,
     FetchError,
     fetch_kepler_snapshot,
+    fetch_scaphandre_snapshot,
 )
 from .retention import DURATION_HELP, RetentionError, cutoff_from_now
 from .schemas import SCICalculationRequest, utcnow
@@ -32,6 +35,7 @@ from .service import (
     export_observations_csv,
     export_unattributed_csv,
     import_kepler_fetch,
+    import_scaphandre_fetch,
     import_text,
     run_allocation,
     storage_status,
@@ -154,27 +158,31 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_fetch_kepler(args: argparse.Namespace) -> int:
-    start = _dt(args.start, "--start")
-    end = _dt(args.end, "--end")
-    if start is None or end is None:  # pragma: no cover - argparse requires both
-        print("error: --start and --end are required", file=sys.stderr)
-        return 2
-    try:
-        fetched = fetch_kepler_snapshot(
-            url=args.url,
-            start=start,
-            end=end,
-            step=args.step,
-            metric=args.metric,
-            zone=args.zone,
-            timeout_seconds=args.timeout,
-            max_bytes=_max_import_bytes(),
-        )
-    except FetchError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+def _identity_import_options(args: argparse.Namespace, *, include_zone: bool) -> ImportOptions:
+    return ImportOptions(
+        host_name=args.host,
+        host_id=args.host_id,
+        container_id=args.container_id,
+        container_name=args.container_name,
+        k8s_pod_name=args.pod,
+        k8s_namespace=args.namespace,
+        service_name=args.service,
+        process_pid=args.pid,
+        source_version=args.source_version,
+        source_file=args.source_file,
+        metric=args.metric,
+        zone=args.zone if include_zone else None,
+    )
 
+
+def _finish_fetch(
+    args: argparse.Namespace,
+    fetched: Any,
+    *,
+    options: ImportOptions,
+    importer: Callable[..., dict[str, Any]],
+) -> int:
+    """Shared output/import tail for the explicit fetch commands."""
     out_path: Path | None = None
     if args.out:
         out_path = Path(args.out)
@@ -199,23 +207,9 @@ def cmd_fetch_kepler(args: argparse.Namespace) -> int:
             sys.stdout.write(fetched.snapshot)
         return 0
 
-    options = ImportOptions(
-        host_name=args.host,
-        host_id=args.host_id,
-        container_id=args.container_id,
-        container_name=args.container_name,
-        k8s_pod_name=args.pod,
-        k8s_namespace=args.namespace,
-        service_name=args.service,
-        process_pid=args.pid,
-        source_version=args.source_version,
-        source_file=args.source_file,
-        metric=args.metric,
-        zone=args.zone,
-    )
     db = _open_db(args.db)
     try:
-        result = import_kepler_fetch(
+        result = importer(
             db,
             fetched,
             options=options,
@@ -234,6 +228,60 @@ def cmd_fetch_kepler(args: argparse.Namespace) -> int:
         payload["snapshot_path"] = str(out_path)
     print(_json(payload))
     return 0
+
+
+def _required_fetch_times(args: argparse.Namespace) -> tuple[datetime, datetime] | None:
+    start = _dt(args.start, "--start")
+    end = _dt(args.end, "--end")
+    if start is None or end is None:  # pragma: no cover - argparse requires both
+        print("error: --start and --end are required", file=sys.stderr)
+        return None
+    return start, end
+
+
+def cmd_fetch_kepler(args: argparse.Namespace) -> int:
+    times = _required_fetch_times(args)
+    if times is None:  # pragma: no cover - argparse requires both
+        return 2
+    start, end = times
+    try:
+        fetched = fetch_kepler_snapshot(
+            url=args.url,
+            start=start,
+            end=end,
+            step=args.step,
+            metric=args.metric,
+            zone=args.zone,
+            timeout_seconds=args.timeout,
+            max_bytes=_max_import_bytes(),
+        )
+    except FetchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    options = _identity_import_options(args, include_zone=True)
+    return _finish_fetch(args, fetched, options=options, importer=import_kepler_fetch)
+
+
+def cmd_fetch_scaphandre(args: argparse.Namespace) -> int:
+    times = _required_fetch_times(args)
+    if times is None:  # pragma: no cover - argparse requires both
+        return 2
+    start, end = times
+    try:
+        fetched = fetch_scaphandre_snapshot(
+            url=args.url,
+            start=start,
+            end=end,
+            step=args.step,
+            metric=args.metric,
+            timeout_seconds=args.timeout,
+            max_bytes=_max_import_bytes(),
+        )
+    except FetchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    options = _identity_import_options(args, include_zone=False)
+    return _finish_fetch(args, fetched, options=options, importer=import_scaphandre_fetch)
 
 
 def cmd_correlate(args: argparse.Namespace) -> int:
@@ -591,6 +639,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_fk.add_argument("--preview", action="store_true", help="include the first imported observations")
     _identity_args(p_fk)
     p_fk.set_defaults(func=cmd_fetch_kepler)
+
+    p_fs = fetch_sub.add_parser(
+        "scaphandre",
+        help="Query Prometheus for one Scaphandre metric and import the snapshot",
+    )
+    _common_db(p_fs)
+    p_fs.add_argument(
+        "--url",
+        required=True,
+        help="Prometheus-compatible base URL (e.g. http://127.0.0.1:9090) or full /api/v1/query_range URL",
+    )
+    p_fs.add_argument("--start", required=True, help="range start, inclusive (ISO-8601)")
+    p_fs.add_argument("--end", required=True, help="range end, inclusive (ISO-8601)")
+    p_fs.add_argument("--step", required=True, help="explicit query resolution step (e.g. 15s, 1m)")
+    p_fs.add_argument(
+        "--metric",
+        default=DEFAULT_SCAPHANDRE_METRIC,
+        help=(
+            "one supported Scaphandre metric: scaph_host_power_microwatts (default), "
+            "scaph_host_energy_microjoules, or scaph_process_power_consumption_microwatts"
+        ),
+    )
+    p_fs.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help=f"HTTP timeout in seconds (max {MAX_TIMEOUT_SECONDS:g})",
+    )
+    p_fs.add_argument("--out", help="write the fetched Prometheus text snapshot to this file")
+    p_fs.add_argument(
+        "--no-import",
+        action="store_true",
+        help="only fetch (and optionally save with --out); do not write to the database",
+    )
+    p_fs.add_argument("--preview", action="store_true", help="include the first imported observations")
+    _identity_args(p_fs)
+    p_fs.set_defaults(func=cmd_fetch_scaphandre)
 
     p_corr = sub.add_parser("correlate", help="Summarise derived trace-to-measurement correlation")
     _common_db(p_corr)

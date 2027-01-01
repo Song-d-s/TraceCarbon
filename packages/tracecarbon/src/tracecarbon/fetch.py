@@ -1,11 +1,18 @@
 """Outbound Prometheus HTTP fetching for measurement snapshots.
 
 Adapters stay pure and network-free. This module performs the only outbound
-request: it queries a Prometheus-compatible ``/api/v1/query_range`` endpoint
-for a Kepler container energy counter and renders the matrix result as the
-timestamped Prometheus text snapshot that :mod:`tracecarbon.adapters.kepler`
-already parses. Provenance (query URL, PromQL, time range and step) is
-returned so the importer can store it on every observation's ``raw_reference``.
+requests: each call queries a Prometheus-compatible ``/api/v1/query_range``
+endpoint for one metric and renders the matrix result as the timestamped
+Prometheus text snapshot that an existing adapter already parses.
+
+* Kepler: one container energy counter for one explicit RAPL ``zone``
+  (:func:`fetch_kepler_snapshot`).
+* Scaphandre: one explicit supported host/process power or energy metric
+  (:func:`fetch_scaphandre_snapshot`). Metric type (``counter`` or ``gauge``)
+  is written correctly in the rendered snapshot.
+
+Provenance (query URL, PromQL, time range and step) is returned so the importer
+can store it on every observation's ``raw_reference``.
 
 Response format verified against Prometheus ``docs/querying/api.md`` (main
 branch, release v3.17.0 published 2026-12-11, checked 2026-12-29).
@@ -23,8 +30,20 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .adapters.scaphandre import (
+    METRIC_HOST_ENERGY,
+    METRIC_HOST_POWER,
+    METRIC_PROCESS_POWER,
+)
+
 DEFAULT_KEPLER_METRIC = "kepler_container_cpu_joules_total"
 DEFAULT_KEPLER_ZONE = "package"
+DEFAULT_SCAPHANDRE_METRIC = METRIC_HOST_POWER
+SCAPHANDRE_METRIC_TYPES = {
+    METRIC_HOST_ENERGY: "counter",
+    METRIC_HOST_POWER: "gauge",
+    METRIC_PROCESS_POWER: "gauge",
+}
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_BYTES = 25 * 1024 * 1024
@@ -99,6 +118,42 @@ class KeplerFetchResult:
         }
 
 
+@dataclass(frozen=True)
+class ScaphandreFetchResult:
+    snapshot: str
+    query_url: str
+    promql: str
+    metric: str
+    metric_type: str
+    start: datetime
+    end: datetime
+    step: str
+    series: int
+    samples: int
+    skipped_non_finite: int
+
+    def provenance(self) -> dict[str, Any]:
+        """Deterministic provenance stored in each observation's ``raw_reference.extra``."""
+        return {
+            "query_url": self.query_url,
+            "promql": self.promql,
+            "query_start": _rfc3339(self.start),
+            "query_end": _rfc3339(self.end),
+            "query_step": self.step,
+        }
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "adapter": "scaphandre-prometheus",
+            "metric": self.metric,
+            "metric_type": self.metric_type,
+            **self.provenance(),
+            "series": self.series,
+            "samples": self.samples,
+            "skipped_non_finite": self.skipped_non_finite,
+        }
+
+
 def _rfc3339(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
@@ -142,6 +197,18 @@ def build_query(metric: str, zone: str) -> str:
     return f'{metric}{{zone="{escape_label_value(zone)}"}}'
 
 
+def build_scaphandre_query(metric: str) -> str:
+    """Return the PromQL for one supported Scaphandre metric (no label selector)."""
+    if not _METRIC_RE.fullmatch(metric):
+        raise FetchRequestError(f"invalid Prometheus metric name {metric!r}")
+    if metric not in SCAPHANDRE_METRIC_TYPES:
+        supported = ", ".join(SCAPHANDRE_METRIC_TYPES)
+        raise FetchRequestError(
+            f"unsupported Scaphandre metric {metric!r}; choose one supported metric: {supported}"
+        )
+    return metric
+
+
 def _validate_endpoint(url: str) -> str:
     text = url.strip()
     if not text:
@@ -179,6 +246,34 @@ def _validate_timeout(timeout_seconds: float) -> float:
     return timeout
 
 
+def _validate_range_request(
+    *,
+    url: str,
+    start: datetime,
+    end: datetime,
+    step: str,
+    timeout_seconds: float,
+    max_bytes: int,
+) -> tuple[str, datetime, datetime, str, float]:
+    """Validate endpoint, time range, step, timeout and size cap before any network I/O."""
+    endpoint = _validate_endpoint(url)
+    start_utc = _as_utc(start)
+    end_utc = _as_utc(end)
+    if end_utc <= start_utc:
+        raise FetchRequestError("end must be later than start")
+    step_text = step.strip()
+    step_seconds = parse_step_seconds(step_text)
+    range_seconds = (end_utc - start_utc).total_seconds()
+    if step_seconds > range_seconds:
+        raise FetchRequestError(
+            f"step {step_text!r} ({step_seconds:g}s) is larger than the query range ({range_seconds:g}s)"
+        )
+    timeout = _validate_timeout(timeout_seconds)
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise FetchRequestError("max_bytes must be a positive integer")
+    return endpoint, start_utc, end_utc, step_text, timeout
+
+
 class _NoRedirectHandler(HTTPRedirectHandler):
     """Refuse redirects so the server cannot be bounced to another host."""
 
@@ -196,13 +291,19 @@ class _NoRedirectHandler(HTTPRedirectHandler):
         )
 
 
-def _http_get_text(url: str, *, timeout_seconds: float, max_bytes: int) -> str:
+def _http_get_text(
+    url: str,
+    *,
+    timeout_seconds: float,
+    max_bytes: int,
+    user_agent: str = "tracecarbon-kepler-fetch",
+) -> str:
     opener = build_opener(_NoRedirectHandler())
     request = Request(
         url,
         headers={
             "Accept": "application/json",
-            "User-Agent": "tracecarbon-kepler-fetch",
+            "User-Agent": user_agent,
         },
         method="GET",
     )
@@ -283,14 +384,19 @@ def render_prometheus_snapshot(
     result: list[Any],
     *,
     header_lines: list[str] | None = None,
+    metric_type: str = "counter",
 ) -> RenderedSnapshot:
     """Render a Prometheus matrix result as timestamped Prometheus text exposition.
 
-    Non-finite samples (NaN, +Inf, -Inf) are skipped and counted; the existing
-    Kepler adapter skips them too. Malformed series raise ``FetchUpstreamError``.
+    ``metric_type`` is written into the ``# TYPE`` line (``counter`` by default
+    for Kepler, ``gauge`` for Scaphandre power metrics). Non-finite samples
+    (NaN, +Inf, -Inf) are skipped and counted; the existing adapters skip them
+    too. Malformed series raise ``FetchUpstreamError``.
     """
     if not _METRIC_RE.fullmatch(metric):
         raise FetchRequestError(f"invalid Prometheus metric name {metric!r}")
+    if metric_type not in ("counter", "gauge"):
+        raise FetchRequestError(f"metric_type must be 'counter' or 'gauge', got {metric_type!r}")
 
     series_samples: dict[tuple[tuple[str, str], ...], dict[int, str]] = {}
     skipped = 0
@@ -345,7 +451,7 @@ def render_prometheus_snapshot(
         )
 
     lines: list[str] = list(header_lines or [])
-    lines.append(f"# TYPE {metric} counter")
+    lines.append(f"# TYPE {metric} {metric_type}")
     sample_count = 0
     for key in sorted(non_empty):
         label_text = ""
@@ -363,6 +469,55 @@ def render_prometheus_snapshot(
     )
 
 
+def _run_range_query(
+    *,
+    endpoint: str,
+    promql: str,
+    start_utc: datetime,
+    end_utc: datetime,
+    step_text: str,
+    timeout: float,
+    max_bytes: int,
+    metric: str,
+    metric_type: str,
+    user_agent: str,
+) -> tuple[str, RenderedSnapshot]:
+    """Perform one bounded ``query_range`` request and render its snapshot."""
+    start_text = _rfc3339(start_utc)
+    end_text = _rfc3339(end_utc)
+    params = urlencode(
+        {
+            "query": promql,
+            "start": start_text,
+            "end": end_text,
+            "step": step_text,
+        }
+    )
+    query_url = f"{endpoint}?{params}"
+    response_text = _http_get_text(
+        query_url,
+        timeout_seconds=timeout,
+        max_bytes=max_bytes,
+        user_agent=user_agent,
+    )
+    result = _parse_matrix_response(response_text)
+    header = [
+        "# TraceCarbon Prometheus text snapshot",
+        f"# query_url: {query_url}",
+        f"# query: {promql}",
+        f"# start: {start_text}",
+        f"# end: {end_text}",
+        f"# step: {step_text}",
+    ]
+    rendered = render_prometheus_snapshot(
+        metric,
+        result,
+        header_lines=header,
+        metric_type=metric_type,
+    )
+    return query_url, rendered
+
+
 def fetch_kepler_snapshot(
     *,
     url: str,
@@ -375,51 +530,86 @@ def fetch_kepler_snapshot(
     max_bytes: int = DEFAULT_MAX_BYTES,
 ) -> KeplerFetchResult:
     """Query Prometheus for a Kepler counter and render a timestamped snapshot."""
-    endpoint = _validate_endpoint(url)
-    start_utc = _as_utc(start)
-    end_utc = _as_utc(end)
-    if end_utc <= start_utc:
-        raise FetchRequestError("end must be later than start")
-    step_text = step.strip()
-    step_seconds = parse_step_seconds(step_text)
-    range_seconds = (end_utc - start_utc).total_seconds()
-    if step_seconds > range_seconds:
-        raise FetchRequestError(
-            f"step {step_text!r} ({step_seconds:g}s) is larger than the query range ({range_seconds:g}s)"
-        )
-    timeout = _validate_timeout(timeout_seconds)
-    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
-        raise FetchRequestError("max_bytes must be a positive integer")
-    promql = build_query(metric, zone)
-
-    start_text = _rfc3339(start_utc)
-    end_text = _rfc3339(end_utc)
-    params = urlencode(
-        {
-            "query": promql,
-            "start": start_text,
-            "end": end_text,
-            "step": step_text,
-        }
+    endpoint, start_utc, end_utc, step_text, timeout = _validate_range_request(
+        url=url,
+        start=start,
+        end=end,
+        step=step,
+        timeout_seconds=timeout_seconds,
+        max_bytes=max_bytes,
     )
-    query_url = f"{endpoint}?{params}"
-    response_text = _http_get_text(query_url, timeout_seconds=timeout, max_bytes=max_bytes)
-    result = _parse_matrix_response(response_text)
-    header = [
-        "# TraceCarbon Prometheus text snapshot",
-        f"# query_url: {query_url}",
-        f"# query: {promql}",
-        f"# start: {start_text}",
-        f"# end: {end_text}",
-        f"# step: {step_text}",
-    ]
-    rendered = render_prometheus_snapshot(metric, result, header_lines=header)
+    promql = build_query(metric, zone)
+    query_url, rendered = _run_range_query(
+        endpoint=endpoint,
+        promql=promql,
+        start_utc=start_utc,
+        end_utc=end_utc,
+        step_text=step_text,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        metric=metric,
+        metric_type="counter",
+        user_agent="tracecarbon-kepler-fetch",
+    )
     return KeplerFetchResult(
         snapshot=rendered.text,
         query_url=query_url,
         promql=promql,
         metric=metric,
         zone=zone,
+        start=start_utc,
+        end=end_utc,
+        step=step_text,
+        series=rendered.series,
+        samples=rendered.samples,
+        skipped_non_finite=rendered.skipped_non_finite,
+    )
+
+
+def fetch_scaphandre_snapshot(
+    *,
+    url: str,
+    start: datetime,
+    end: datetime,
+    step: str,
+    metric: str = DEFAULT_SCAPHANDRE_METRIC,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> ScaphandreFetchResult:
+    """Query Prometheus for one supported Scaphandre metric and render a timestamped snapshot.
+
+    Exactly one ``query_range`` GET is made for the explicitly chosen metric.
+    Scaphandre host energy is a counter; host and process power are gauges, so
+    the rendered ``# TYPE`` line matches the metric.
+    """
+    endpoint, start_utc, end_utc, step_text, timeout = _validate_range_request(
+        url=url,
+        start=start,
+        end=end,
+        step=step,
+        timeout_seconds=timeout_seconds,
+        max_bytes=max_bytes,
+    )
+    promql = build_scaphandre_query(metric)
+    metric_type = SCAPHANDRE_METRIC_TYPES[metric]
+    query_url, rendered = _run_range_query(
+        endpoint=endpoint,
+        promql=promql,
+        start_utc=start_utc,
+        end_utc=end_utc,
+        step_text=step_text,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        metric=metric,
+        metric_type=metric_type,
+        user_agent="tracecarbon-scaphandre-fetch",
+    )
+    return ScaphandreFetchResult(
+        snapshot=rendered.text,
+        query_url=query_url,
+        promql=promql,
+        metric=metric,
+        metric_type=metric_type,
         start=start_utc,
         end=end_utc,
         step=step_text,

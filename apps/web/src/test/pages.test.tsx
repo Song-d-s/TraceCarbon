@@ -15,6 +15,7 @@ import type {
   Overview,
   SCIReport,
   SCIReportsResponse,
+  ScaphandreFetchResponse,
   ServicesResponse,
   TraceDetail,
   TracesResponse,
@@ -616,6 +617,33 @@ const KEPLER_RESULT: KeplerFetchResponse = {
   },
 };
 
+const SCAPHANDRE_RESULT: ScaphandreFetchResponse = {
+  fetch: {
+    adapter: 'scaphandre-prometheus',
+    metric: 'scaph_host_power_microwatts',
+    metric_type: 'gauge',
+    query_url: 'http://127.0.0.1:9090/api/v1/query_range',
+    promql: 'scaph_host_power_microwatts',
+    query_start: '2026-03-01T12:00:00Z',
+    query_end: '2026-03-01T12:00:30Z',
+    query_step: '15s',
+    series: 1,
+    samples: 3,
+    skipped_non_finite: 0,
+  },
+  import: {
+    inserted: 2,
+    duplicates_skipped: 0,
+    total_parsed: 2,
+    sources: ['scaphandre'],
+    evidence_classes: ['measured'],
+    synthetic: false,
+    adapter: 'scaphandre-prometheus',
+    preview: [],
+    preview_truncated: false,
+  },
+};
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -710,6 +738,13 @@ function installFetch() {
         return jsonResponse({ detail: 'Prometheus endpoint returned HTTP 500' }, 502);
       }
       return jsonResponse(KEPLER_RESULT);
+    }
+    if (path === '/api/v1/fetch/scaphandre' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { url?: string };
+      if (String(body.url ?? '').includes('unreachable')) {
+        return jsonResponse({ detail: 'Prometheus endpoint returned HTTP 500' }, 502);
+      }
+      return jsonResponse(SCAPHANDRE_RESULT);
     }
     if (path === '/api/v1/sci/reports') return jsonResponse({ reports, total: reports.length, limit: 30, offset: 0 } satisfies SCIReportsResponse);
     if (path === '/api/v1/sci/calculate' && method === 'POST') {
@@ -975,6 +1010,71 @@ describe('Integrations page', () => {
     await user.click(screen.getByRole('button', { name: 'Fetch and import snapshot' }));
     expect(await screen.findByText('Prometheus endpoint returned HTTP 500')).toBeInTheDocument();
     expect(screen.queryByText(/Imported/)).not.toBeInTheDocument();
+  });
+
+  it('switches to the Scaphandre form and submits one selected metric', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    renderAt('#/integrations');
+    const sourceToggle = await screen.findByRole('group', { name: 'Prometheus snapshot source' });
+    await user.click(within(sourceToggle).getByRole('button', { name: 'Scaphandre' }));
+    expect(screen.getByRole('heading', { name: 'Fetch a Scaphandre snapshot' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Fetch a Kepler snapshot' })).not.toBeInTheDocument();
+
+    const submit = screen.getByRole('button', { name: 'Fetch and import Scaphandre snapshot' });
+    await user.click(submit);
+    expect(await screen.findByText('Enter the Prometheus-compatible base URL to query.')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Prometheus-compatible base URL/), 'http://127.0.0.1:9090');
+    fireEvent.change(screen.getByLabelText(/Query start/), { target: { value: '2026-03-01T12:00' } });
+    fireEvent.change(screen.getByLabelText(/Query end/), { target: { value: '2026-03-01T12:00' } });
+    await user.click(submit);
+    expect(await screen.findByText('The query end must be later than the query start.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === '/api/v1/fetch/scaphandre')).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/Query end/), { target: { value: '2026-03-01T12:00:30' } });
+    await user.type(screen.getByLabelText('Host name'), 'demo-host');
+    await user.type(screen.getByLabelText('Service name'), 'checkout');
+    await user.click(submit);
+    expect(
+      await screen.findByText('Imported 2 observations from 1 series; 0 duplicates skipped.'),
+    ).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([input]) => String(input) === '/api/v1/fetch/scaphandre');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      url: 'http://127.0.0.1:9090',
+      start: '2026-03-01T12:00:00.000Z',
+      end: '2026-03-01T12:00:30.000Z',
+      step: '15s',
+      metric: 'scaph_host_power_microwatts',
+      timeout_seconds: 10,
+      host: 'demo-host',
+      service: 'checkout',
+    });
+    expect(screen.getByText('http://127.0.0.1:9090/api/v1/query_range')).toBeInTheDocument();
+    expect(screen.getByText('gauge')).toBeInTheDocument();
+    expect(screen.getByText('1 series · 3 samples · 0 non-finite skipped')).toBeInTheDocument();
+  });
+
+  it('submits the selected process metric and surfaces a Scaphandre upstream failure', async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    renderAt('#/integrations');
+    const sourceToggle = await screen.findByRole('group', { name: 'Prometheus snapshot source' });
+    await user.click(within(sourceToggle).getByRole('button', { name: 'Scaphandre' }));
+    await user.type(screen.getByLabelText(/Prometheus-compatible base URL/), 'http://unreachable:9090');
+    fireEvent.change(screen.getByLabelText(/Query start/), { target: { value: '2026-03-01T12:00' } });
+    fireEvent.change(screen.getByLabelText(/Query end/), { target: { value: '2026-03-01T12:01' } });
+    await user.selectOptions(
+      screen.getByLabelText(/^Metric/),
+      'scaph_process_power_consumption_microwatts',
+    );
+    await user.click(screen.getByRole('button', { name: 'Fetch and import Scaphandre snapshot' }));
+    expect(await screen.findByText('Prometheus endpoint returned HTTP 500')).toBeInTheDocument();
+    expect(screen.queryByText(/Imported/)).not.toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([input]) => String(input) === '/api/v1/fetch/scaphandre');
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      metric: 'scaph_process_power_consumption_microwatts',
+    });
   });
 });
 

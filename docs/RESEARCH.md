@@ -1,8 +1,10 @@
 # Research Notes
 
-All sources below were checked on **2026-12-27**, except the Scaphandre metric/exporter
-details (v1.0.3 tag source and `docs_src/references/metrics.md`), which were checked on
-**2026-12-29**. Versions and statuses change; re-check links before relying on them. This
+All sources below were checked on **2026-12-27**, except the Scaphandre
+metric/exporter details (v1.0.3 tag source, `docs_src/references/metrics.md` and
+`src/exporters/prometheus.rs`), which were checked on **2026-12-29**, and the Scaphandre
+JSON exporter source (`src/exporters/json.rs`) and Scaphandre fetch validation, checked on
+**2026-12-31**. Versions and statuses change; re-check links before relying on them. This
 file records what was learned, what was decided from it, and what could not be verified.
 
 ## 1. GSF Software Carbon Intensity (SCI) specification
@@ -80,6 +82,15 @@ temporary test exporter over `127.0.0.1:19090`; the generated PromQL
 import option, and a real **PowerJoular 2.0.0** Windows run showed `-1.0000` sentinel rows in
 process CSVs when the monitored process cannot be read.
 
+**Scaphandre fetcher validation (2026-12-31).** The Scaphandre fetch path was exercised
+against a real Prometheus **3.17.0** (revision `09044a3c117f4690a75518ae0ef591a9c7181939`)
+container scraping a temporary test exporter serving `scaph_host_power_microwatts` at
+50,000,000 µW over 1 s scrapes. `tracecarbon fetch scaphandre --metric
+scaph_host_power_microwatts --step 1s` issued one `query_range` request, rendered a `gauge`
+snapshot with 5 samples, and imported 4 measured 1-second power windows. The endpoint
+carried a synthetic test series, not a Scaphandre exporter, and no RAPL/powercap hardware
+was involved.
+
 Other arXiv paper `2611.32731` was surfaced during the search but **not inspected** and is
 not relied upon. Upstream documentation URLs that returned 404 during research were
 replaced by raw GitHub documentation files or release pages.
@@ -96,15 +107,19 @@ replaced by raw GitHub documentation files or release pages.
 ## 5. Open questions / not verified
 
 * Exact stable SCI-to-OTel semantic conventions (work in progress upstream).
-* Scaphandre JSON exporter output and timestamp conventions (the implemented adapter reads
-  only Prometheus text snapshots that already carry timestamps; raw `/metrics` has none).
+* Scaphandre JSON exporter timestamp conventions have been implemented from the v1.0.3
+  `src/exporters/json.rs` source and a synthetic fixture, but not compared with output from
+  a running Scaphandre exporter. Scaphandre Prometheus snapshots still need timestamps from
+  Prometheus or an equivalent, because raw `/metrics` emits none.
 * Green Metrics Tool export schema details for v5.0 (documentation page structure was not fully captured).
 * Any live grid carbon-intensity API: **not integrated by design**; `I` is an explicit input.
 * Real hardware measurements of any kind: no physical measurement was performed for this
   repository. All test data is synthetic.
-* A live Prometheus/Kepler endpoint: the Kepler HTTP snapshot fetcher was verified against
-  an in-process stub that reproduces the documented `/api/v1/query_range` matrix format,
-  not against a running Prometheus or Kepler exporter (checked 2026-12-29).
+* No live Kepler or Scaphandre exporter (Linux host with RAPL/powercap; eBPF/BTF for
+  Kepler) has been run. Both HTTP snapshot fetchers were verified against a real Prometheus
+  3.17.0 server scraping synthetic test series (Kepler 2026-12-29; Scaphandre 2026-12-31),
+  and against in-process stubs; their upstream tools' own output formats were not
+  end-to-end validated against a running daemon.
 
 ## 6. Addendum: cloud interfaces, new prior art, demand and proceed decision
 

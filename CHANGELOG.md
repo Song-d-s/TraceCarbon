@@ -8,6 +8,26 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Scaphandre live Prometheus fetch (v0.2).** New explicit one-shot fetcher available as
+  `tracecarbon fetch scaphandre` and `POST /api/v1/fetch/scaphandre`, plus a **Fetch a
+  Scaphandre snapshot** form on the Integrations page (Kepler/Scaphandre source switch).
+  Each invocation sends exactly one bounded `GET <base>/api/v1/query_range` for one
+  explicitly selected metric — `scaph_host_power_microwatts` (default, gauge, measured
+  platform telemetry), `scaph_host_energy_microjoules` (counter, measured hardware counter)
+  or `scaph_process_power_consumption_microwatts` (gauge, estimated modelled share) — with
+  no `zone` and no implicit multi-metric fan-out; unsupported names are rejected before any
+  network I/O. The rendered timestamped snapshot carries the matching `# TYPE` and is
+  imported through the unchanged `scaphandre-prometheus` adapter, with `query_url`,
+  `promql`, `query_start`, `query_end` and `query_step` merged into `raw_reference.extra`.
+  Both fetchers share URL validation, no-redirect, timeout and size-cap rules; the CLI
+  accepts `--out`, `--no-import`, `--preview` and identity flags (no `--zone`), and the API
+  takes identity fields with `process_pid`. Validated against real Prometheus 3.17.0
+  scraping a synthetic test series (2026-12-31), not a live Scaphandre exporter; live
+  Scaphandre still needs RAPL/powercap. Adds 17 backend fetch tests (335 total),
+  `test_auth.py` coverage for the protected fetch route, two web tests (24 total), an
+  updated Integrations page, ADR-020 and documentation updates. The earlier
+  `scaphandre-json` entry's "live Prometheus querying remains not implemented" note is
+  superseded by this entry.
 * **`scaphandre-json` adapter (v0.2).** Imports the JSON array written by Scaphandre
   v1.0.3's JSON exporter (`src/exporters/json.rs`, checked 2026-12-31) through
   `tracecarbon import scaphandre-json <file>` and the existing `POST /api/v1/import`
@@ -24,7 +44,8 @@ All notable changes to TraceCarbon are documented here. The format follows
   `--metric` selects `scaph_host_power_microwatts` or
   `scaph_process_power_consumption_microwatts`; omitting it or passing `all` imports both.
   Adds the synthetic fixture `examples/scaphandre/scaphandre_export.json`, adapter tests
-  and an API import test. Scaphandre live Prometheus querying remains not implemented.
+  and an API import test. At the time of this pass, Scaphandre live Prometheus querying was
+  not yet implemented; the entry above adds it.
 * **Deterministic CSV exports (v0.2).** New `tracecarbon.export` module with fixed
   `OBSERVATION_COLUMNS`, `ALLOCATION_COLUMNS` and `UNATTRIBUTED_COLUMNS`, exposed as
   `tracecarbon export {observations,allocations,unattributed}`

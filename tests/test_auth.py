@@ -210,6 +210,10 @@ def test_valid_token_grants_api_and_otlp_access(auth_client: TestClient):
     assert (
         auth_client.post("/api/v1/allocations/run", headers=auth, json={"policy": "nope"}).status_code == 422
     )
+    # Explicit network fetch routes are protected before any request validation or upstream I/O.
+    assert auth_client.post("/api/v1/fetch/scaphandre", json={}).status_code == 401
+    assert auth_client.post("/api/v1/fetch/scaphandre", headers=auth, json={}).status_code == 422
+    assert auth_client.post("/api/v1/fetch/kepler", headers=auth, json={}).status_code == 422
 
 
 def test_docs_openapi_and_static_ui_stay_public_but_api_needs_token(auth_client: TestClient):

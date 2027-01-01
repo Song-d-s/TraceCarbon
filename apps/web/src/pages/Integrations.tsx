@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { apiSend, errorMessage } from '../api';
-import type { AdaptersResponse, AdapterInfo, KeplerFetchResponse } from '../types';
+import type {
+  AdaptersResponse,
+  AdapterInfo,
+  KeplerFetchResponse,
+  ScaphandreFetchResponse,
+} from '../types';
 import { PageHead } from '../components/PageHead';
 import { Badge, CodeBlock, ErrorNotice, Icon, Loading, Notice, Panel } from '../components/ui';
 import { fmtNumber, formatDateTime, fromUtcInput } from '../format';
@@ -35,7 +40,7 @@ type KeplerIdentityKey =
   | 'namespace'
   | 'source_version';
 
-const KEPLER_IDENTITY_FIELDS: Array<{ key: KeplerIdentityKey; label: string; placeholder: string }> = [
+const FETCH_IDENTITY_FIELDS: Array<{ key: KeplerIdentityKey; label: string; placeholder: string }> = [
   { key: 'service', label: 'Service name', placeholder: 'e.g. storefront' },
   { key: 'host', label: 'Host name', placeholder: 'e.g. demo-host' },
   { key: 'host_id', label: 'Host id', placeholder: 'e.g. host-01' },
@@ -100,7 +105,7 @@ function KeplerFetchPanel() {
       zone,
       timeout_seconds: timeout,
     };
-    for (const field of KEPLER_IDENTITY_FIELDS) {
+    for (const field of FETCH_IDENTITY_FIELDS) {
       const value = form[field.key].trim();
       if (value) payload[field.key] = value;
     }
@@ -121,7 +126,7 @@ function KeplerFetchPanel() {
     <Panel
       title="Fetch a Kepler snapshot"
       eyebrow="Explicit one-shot Prometheus query"
-      description="The only TraceCarbon feature that calls the network. It sends one bounded PromQL range query to the Prometheus-compatible URL you name, turns the returned counters into timestamped observations, and stores them with query provenance. Nothing is polled in the background."
+      description="Each explicit fetch sends one bounded PromQL range query to the Prometheus-compatible URL you name, turns the returned samples into timestamped observations, and stores them with query provenance. This form queries one Kepler container energy counter for one RAPL zone. Nothing is polled in the background."
     >
       <form className="stack" onSubmit={onSubmit} noValidate aria-label="Fetch Kepler snapshot">
         <div className="form-grid">
@@ -233,7 +238,7 @@ function KeplerFetchPanel() {
             as target.
           </p>
           <div className="form-grid" style={{ marginTop: 12 }}>
-            {KEPLER_IDENTITY_FIELDS.map((field) => (
+            {FETCH_IDENTITY_FIELDS.map((field) => (
               <div className="field" key={field.key}>
                 <label className="field-label" htmlFor={`kepler-${field.key}`}>
                   {field.label}
@@ -315,6 +320,337 @@ function KeplerFetchPanel() {
         )}
       </form>
     </Panel>
+  );
+}
+
+const SCAPHANDRE_DEFAULTS = {
+  url: '',
+  start: '',
+  end: '',
+  step: '15s',
+  metric: 'scaph_host_power_microwatts',
+  timeout_seconds: '10',
+  service: '',
+  host: '',
+  host_id: '',
+  container_id: '',
+  container_name: '',
+  pod: '',
+  namespace: '',
+  source_version: '',
+};
+
+type ScaphandreForm = typeof SCAPHANDRE_DEFAULTS;
+
+const SCAPHANDRE_METRICS: Array<{ value: string; label: string }> = [
+  { value: 'scaph_host_power_microwatts', label: 'Host power (scaph_host_power_microwatts) — measured platform telemetry (gauge)' },
+  { value: 'scaph_host_energy_microjoules', label: 'Host energy counter (scaph_host_energy_microjoules) — measured hardware counter (counter)' },
+  {
+    value: 'scaph_process_power_consumption_microwatts',
+    label: 'Process power (scaph_process_power_consumption_microwatts) — estimated modelled share (gauge)',
+  },
+];
+
+function ScaphandreFetchPanel() {
+  const [form, setForm] = useState<ScaphandreForm>(SCAPHANDRE_DEFAULTS);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ScaphandreFetchResponse | null>(null);
+
+  const set = (key: keyof ScaphandreForm, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const url = form.url.trim();
+    const start = fromUtcInput(form.start);
+    const end = fromUtcInput(form.end);
+    const step = form.step.trim();
+    const metric = form.metric.trim();
+    const timeout = Number(form.timeout_seconds);
+    if (!url) {
+      setError('Enter the Prometheus-compatible base URL to query.');
+      return;
+    }
+    if (!start || !end) {
+      setError('Enter both a query start and a query end.');
+      return;
+    }
+    if (new Date(end).getTime() <= new Date(start).getTime()) {
+      setError('The query end must be later than the query start.');
+      return;
+    }
+    if (!step) {
+      setError('Enter a query step such as 15s or 1m.');
+      return;
+    }
+    if (!SCAPHANDRE_METRICS.some((item) => item.value === metric)) {
+      setError('Choose one supported Scaphandre metric.');
+      return;
+    }
+    if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 60) {
+      setError('Timeout must be greater than 0 and at most 60 seconds.');
+      return;
+    }
+    const payload: Record<string, unknown> = {
+      url,
+      start,
+      end,
+      step,
+      metric,
+      timeout_seconds: timeout,
+    };
+    for (const field of FETCH_IDENTITY_FIELDS) {
+      const value = form[field.key].trim();
+      if (value) payload[field.key] = value;
+    }
+    setSubmitting(true);
+    setError(null);
+    setResult(null);
+    try {
+      const response = await apiSend<ScaphandreFetchResponse>('/api/v1/fetch/scaphandre', { json: payload });
+      setResult(response);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Panel
+      title="Fetch a Scaphandre snapshot"
+      eyebrow="Explicit one-shot Prometheus query"
+      description="Sends one bounded PromQL range query for the single Scaphandre metric you choose, renders a timestamped snapshot with the correct gauge or counter type, and imports it through the same pure Scaphandre adapter as a saved file. Samples must already be stored in Prometheus with timestamps; nothing is polled in the background."
+    >
+      <form className="stack" onSubmit={onSubmit} noValidate aria-label="Fetch Scaphandre snapshot">
+        <div className="form-grid">
+          <div className="field span-2">
+            <label className="field-label" htmlFor="scaph-url">
+              Prometheus-compatible base URL <span className="opt">required</span>
+            </label>
+            <input
+              id="scaph-url"
+              className="input is-mono"
+              type="url"
+              inputMode="url"
+              maxLength={2048}
+              placeholder="http://127.0.0.1:9090"
+              value={form.url}
+              onChange={(event) => set('url', event.target.value)}
+            />
+            <p className="field-hint">
+              http or https only; embedded credentials are rejected. The query goes to{' '}
+              <span className="mono">/api/v1/query_range</span> on that origin.
+            </p>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="scaph-start">
+              Query start <span className="opt">UTC · required</span>
+            </label>
+            <input
+              id="scaph-start"
+              className="input"
+              type="datetime-local"
+              value={form.start}
+              onChange={(event) => set('start', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="scaph-end">
+              Query end <span className="opt">UTC · required</span>
+            </label>
+            <input
+              id="scaph-end"
+              className="input"
+              type="datetime-local"
+              value={form.end}
+              onChange={(event) => set('end', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="scaph-step">
+              Step <span className="opt">required</span>
+            </label>
+            <input
+              id="scaph-step"
+              className="input is-mono"
+              type="text"
+              maxLength={32}
+              placeholder="15s"
+              value={form.step}
+              onChange={(event) => set('step', event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="scaph-timeout">
+              Timeout <span className="opt">seconds · max 60</span>
+            </label>
+            <input
+              id="scaph-timeout"
+              className="input"
+              type="number"
+              min={0.1}
+              max={60}
+              step="any"
+              value={form.timeout_seconds}
+              onChange={(event) => set('timeout_seconds', event.target.value)}
+            />
+          </div>
+          <div className="field span-2">
+            <label className="field-label" htmlFor="scaph-metric">
+              Metric <span className="opt">required · one metric per fetch</span>
+            </label>
+            <select
+              id="scaph-metric"
+              className="input is-mono"
+              value={form.metric}
+              onChange={(event) => set('metric', event.target.value)}
+            >
+              {SCAPHANDRE_METRICS.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <p className="field-hint">
+              Host power and host energy are platform telemetry; per-process power is an estimated share modelled by
+              Scaphandre, and TraceCarbon keeps it labelled estimated.
+            </p>
+          </div>
+        </div>
+
+        <details className="breakdown-details">
+          <summary>Target identity for the imported observations (optional)</summary>
+          <p className="field-hint" style={{ marginTop: 8 }}>
+            Host metrics need a host identity (host name or host id) because the series labels carry none; process
+            metrics can use pid/exe/container labels from Scaphandre. Explicit values here override label-derived
+            identity so correlation can join spans.
+          </p>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            {FETCH_IDENTITY_FIELDS.map((field) => (
+              <div className="field" key={field.key}>
+                <label className="field-label" htmlFor={`scaph-${field.key}`}>
+                  {field.label}
+                </label>
+                <input
+                  id={`scaph-${field.key}`}
+                  className="input"
+                  type="text"
+                  placeholder={field.placeholder}
+                  value={form[field.key]}
+                  onChange={(event) => set(field.key, event.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+        </details>
+
+        <div className="row">
+          <button type="submit" className="btn is-primary" disabled={submitting}>
+            {submitting ? 'Querying Prometheus…' : 'Fetch and import Scaphandre snapshot'}
+          </button>
+          <span className="field-hint" style={{ margin: 0 }}>
+            Fetched samples go through the unchanged Scaphandre Prometheus adapter; nothing is upgraded to measured
+            unless the metric is host telemetry.
+          </span>
+        </div>
+
+        {error && (
+          <Notice tone="danger" tag="Fetch failed">
+            {error}
+          </Notice>
+        )}
+
+        {result && (
+          <div className="stack" aria-label="Scaphandre fetch result">
+            <Notice tone="ok" tag="Fetched">
+              Imported {fmtNumber(result.import.inserted)} observation{result.import.inserted === 1 ? '' : 's'} from{' '}
+              {fmtNumber(result.fetch.series)} series; {fmtNumber(result.import.duplicates_skipped)} duplicates skipped.
+            </Notice>
+            <div className="table-wrap" tabIndex={0} role="group" aria-label="Scaphandre fetch summary">
+              <table className="table is-compact">
+                <caption className="sr-only">Scaphandre fetch summary</caption>
+                <tbody>
+                  <tr>
+                    <th scope="row">Query URL</th>
+                    <td className="mono" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
+                      {result.fetch.query_url}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">PromQL</th>
+                    <td className="mono" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
+                      {result.fetch.promql}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Metric type</th>
+                    <td className="mono">{result.fetch.metric_type}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Query window</th>
+                    <td className="num">
+                      {formatDateTime(result.fetch.query_start, true)} → {formatDateTime(result.fetch.query_end, true)}{' '}
+                      · step <span className="mono">{result.fetch.query_step}</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Samples</th>
+                    <td className="num">
+                      {fmtNumber(result.fetch.series)} series · {fmtNumber(result.fetch.samples)} samples ·{' '}
+                      {fmtNumber(result.fetch.skipped_non_finite)} non-finite skipped
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Import</th>
+                    <td>
+                      inserted {fmtNumber(result.import.inserted)} · duplicates skipped{' '}
+                      {fmtNumber(result.import.duplicates_skipped)} · parsed {fmtNumber(result.import.total_parsed)} ·{' '}
+                      {result.import.evidence_classes.length > 0
+                        ? result.import.evidence_classes.join(', ')
+                        : 'no evidence class'}
+                      {result.import.synthetic ? ' · synthetic' : ''}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </form>
+    </Panel>
+  );
+}
+
+type SnapshotSource = 'kepler' | 'scaphandre';
+
+function SnapshotFetchPanel() {
+  const [source, setSource] = useState<SnapshotSource>('kepler');
+  return (
+    <div className="stack">
+      <div className="row" role="group" aria-label="Prometheus snapshot source">
+        <button
+          type="button"
+          className={`btn${source === 'kepler' ? ' is-primary' : ''}`}
+          aria-pressed={source === 'kepler'}
+          onClick={() => setSource('kepler')}
+        >
+          Kepler
+        </button>
+        <button
+          type="button"
+          className={`btn${source === 'scaphandre' ? ' is-primary' : ''}`}
+          aria-pressed={source === 'scaphandre'}
+          onClick={() => setSource('scaphandre')}
+        >
+          Scaphandre
+        </button>
+        <span className="field-hint" style={{ margin: 0 }}>
+          One explicit Prometheus range query per submission; the other form stays closed.
+        </span>
+      </div>
+      {source === 'kepler' ? <KeplerFetchPanel /> : <ScaphandreFetchPanel />}
+    </div>
   );
 }
 
@@ -405,7 +741,7 @@ export function IntegrationsPage() {
       <PageHead
         eyebrow="Ledger 06 · Integrations"
         title="Bring your own evidence."
-        lede="TraceCarbon integrates with the OpenTelemetry Collector and existing energy tools instead of replacing them. Import adapters are pure parsers from exported text to validated observations. The only network-calling feature is the explicit, operator-triggered Kepler snapshot fetch below — nothing polls in the background."
+        lede="TraceCarbon integrates with the OpenTelemetry Collector and existing energy tools instead of replacing them. Import adapters are pure parsers from exported text to validated observations. The only network-calling features are the explicit, operator-triggered Kepler and Scaphandre snapshot fetches below — one bounded query per submission, nothing polls in the background."
         side={
           <>
             <a className="btn" href="/openapi.json" target="_blank" rel="noreferrer">
@@ -422,9 +758,9 @@ export function IntegrationsPage() {
         <Notice tone="info" tag="Read this first">
           Every import adapter below reads a <strong>file or snapshot you already exported</strong>. TraceCarbon ships no
           daemon that reads hardware, no grid-intensity client, no embodied-emissions factor database and no analytics.
-          The Kepler fetch form sends one HTTP query to a Prometheus-compatible endpoint you name and stores only what
-          the response contains. If a source is not listed as available, it is not implemented — planned entries exist
-          so gaps are visible.
+          The Kepler and Scaphandre fetch forms each send one HTTP query to a Prometheus-compatible endpoint you name for
+          the single metric you select, and store only what the response contains. If a source is not listed as
+          available, it is not implemented — planned entries exist so gaps are visible.
         </Notice>
 
         <section aria-labelledby="adapters-heading">
@@ -470,7 +806,7 @@ export function IntegrationsPage() {
           )}
         </section>
 
-        <KeplerFetchPanel />
+        <SnapshotFetchPanel />
 
         <div className="grid grid-2">
           <Panel
@@ -554,11 +890,11 @@ export function IntegrationsPage() {
 
         <Notice tone="warn" tag="Not built in">
           There is no CodeCarbon, PowerJoular, Kepler, Scaphandre, Green Metrics Tool or Spanergy runtime dependency
-          here — only format import from files or snapshots those tools produce, plus the explicit Kepler query above.
-          Green Metrics Tool and Spanergy adapters are planned, not implemented. No adapter authenticates to a cloud
-          provider or reads live hardware counters; Scaphandre imports need timestamped Prometheus-stored samples
-          because its own /metrics endpoint emits no timestamps, and Kepler fetching requires a Prometheus server that
-          already scrapes Kepler.
+          here — only format import from files or snapshots those tools produce, plus the explicit Kepler and Scaphandre
+          queries above. Green Metrics Tool and Spanergy adapters are planned, not implemented. No adapter
+          authenticates to a cloud provider or reads live hardware counters; Scaphandre imports need timestamped
+          Prometheus-stored samples because its own /metrics endpoint emits no timestamps, and Kepler or Scaphandre
+          fetching requires a Prometheus server that already scrapes the tool.
         </Notice>
       </div>
     </>
