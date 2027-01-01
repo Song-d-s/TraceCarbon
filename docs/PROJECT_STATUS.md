@@ -1193,3 +1193,66 @@ Version and release verification for `v0.2.1` (tag at `175bb1c`):
   wheel link.
 
 Final documentation CI: run `53129477846` on `6e23241` (push to `main`) was **Success** with all six active jobs green (Dependency review skipped on push), and Pages build/deployment run `53129476628` succeeded.
+
+## 12. Archived allocation-run UI (issue #14) and POSIX quick-start validation (2027-01-01)
+
+Implemented and merged: branch `feat/14-archived-allocation-runs` (commits `d6775e4`,
+`16ec308`), PR #22 merged on 2027-01-01 as merge commit `408830e`; issue #14 is closed.
+
+* **Issue #14: read-only archived allocation-run view on the Services page.** New
+  `apps/web/src/pages/ArchivedAllocationRuns.tsx` (`ArchivedAllocationRunsPanel`), rendered
+  below the allocation breakdown in `apps/web/src/pages/Services.tsx`. Types in
+  `apps/web/src/types.ts` gain `policy_parameters` on `AllocationRun` and `AllocationRecord`
+  and the `AllocationRunDetailResponse` shape. The panel reads only the existing
+  `GET /api/v1/allocations/runs` (limit 100) and `GET /api/v1/allocations/runs/{run_id}`
+  (limit 50, paginated) endpoints; no backend, schema or export change was made.
+  It shows the run record (`run_id`, `created_at`, observation window, policy,
+  `policy_parameters`, run warnings), the run's own stored totals (labelled "this run
+  only"), and the archived per-span shares (labelled "surviving history only"), with a run
+  selector plus a manual run ID form. Shares and totals are never summed across runs or
+  policies. A run whose archived shares are missing stays visible with a **Missing
+  archived history** notice and is not rendered as zero. Loading, empty, 401
+  token-required, 404 unknown-run, API failure (with retry) and pagination states are
+  covered by Vitest tests in `apps/web/src/test/pages.test.tsx` (8 new tests, 32 total).
+* **Browser check of the panel.** Playwright Chromium against a freshly seeded demo
+  database (`tracecarbon demo seed --reset`, `tracecarbon serve`) at 1440×900 and
+  390×844: no console errors and no axe violations at either width. Two layout problems
+  were found and fixed: (1) each share row was ~408 px tall because the full quality
+  warning text wrapped in a narrow column; the quality column now shows the grade and a
+  warning count; (2)
+  the page had horizontal overflow (scroll width 1452 at 1440, 1162 at 390) because the
+  screen-reader-only `.sr-only` table caption/label escaped the scrollable `.table-wrap`;
+  adding `position: relative` to `.table-wrap` in `apps/web/src/styles.css` keeps it
+  inside the scroll container. After the fix `scrollWidth` equals the viewport at both
+  widths.
+* **Issue #13 validation record.** The README POSIX PyPI quick-start was executed on
+  2027-01-01 in a clean `python:3.12-slim` container via
+  `scripts/validate-posix-quickstart.sh` (published `tracecarbon-otel[api,demo]==0.2.1`
+  wheel): install, `demo seed`, `serve` (API and built UI) and reading the seeded
+  allocation run all succeeded. This is a clean-container validation, not a bare-metal
+  Linux/macOS host run; README and CHANGELOG record it as such. `docs/LIVE_VALIDATION.md`
+  and `scripts/validate-posix-quickstart.sh` were added in the same pull request.
+
+Local checks (Windows, Node 26.13.0) after the #14 changes and review:
+
+| Command (`apps/web`) | Result |
+|---|---|
+| `npm run lint` | Clean |
+| `npm run typecheck` | Clean |
+| `npm test -- --run` | **32 passed** (2 files) |
+| `npm run build` | Succeeded; `dist/` built |
+| `pytest -q tests/test_docs_hygiene.py tests/test_packaging.py` (repo root) | **7 passed** |
+
+Merge verification for `408830e`:
+
+* CI run `53150655461` (push to `main`): **Success** — all six active jobs green
+  (Python 3.11/3.12 on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose
+  smoke/e2e); Dependency review skipped on push.
+* Pages build and deployment run `53150654274`: **Success**.
+* Issue #14 closed automatically by the merge; issue #16 received a host-blocker comment
+  (<https://github.com/gaurav09x/TraceCarbon/issues/16#issuecomment-8282717040>) and stays
+  open.
+
+Open items: issue #16 live Kepler/Scaphandre validation remains open and blocked on
+Linux hardware exposing RAPL/powercap and BTF. The local browser check did not run the
+full `npm run test:e2e` suite.

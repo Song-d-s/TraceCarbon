@@ -6,6 +6,51 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+* Read-only archived allocation-run view on the Services page (issue #14): lists archived
+  runs from `GET /api/v1/allocations/runs`, opens one run and its archived per-span shares
+  from `GET /api/v1/allocations/runs/{run_id}` (paginated), shows run provenance
+  (`run_id`, `created_at`, window, policy, parameters, warnings) and the run's own stored
+  totals, labels shares as surviving history only, keeps runs with missing archived
+  history visible, and never sums shares across runs or policies. Loading, empty, 401
+  token-required, 404 unknown-run and API-failure states are covered by Vitest tests.
+  No backend, schema or export change was needed: the panel reads only the two existing
+  endpoints.
+* `scripts/validate-posix-quickstart.sh`: repeatable clean-container check of the README
+  POSIX PyPI quick-start (`python:3.12-slim`, published `tracecarbon-otel` wheel).
+* `docs/LIVE_VALIDATION.md`: runbook and evidence checklist for the open live
+  Kepler/Scaphandre validation (issue #16), with host prerequisites, exact fetch commands,
+  sanitization rules and a fill-in record template; no live validation is claimed yet.
+
+### Changed
+
+* README records that the POSIX PyPI quick-start was executed in a clean
+  `python:3.12-slim` container on 2027-01-01, distinct from a bare-metal Linux/macOS run.
+* `.table-wrap` is now a positioned containing block, so a screen-reader-only table
+  caption or column label can no longer widen the whole page past the viewport. This was
+  found by the browser check of the new Services panel: the page scrolled horizontally at
+  1440 px and 390 px before the fix.
+* The #14 panel quality column now shows only the quality grade and a warning count
+  (for example `3 warnings`), not the full warning paragraphs for every share row.
+
+### Verified
+
+* Archived allocation-run UI pass, 2027-01-01: web `npm run lint`, `npm run typecheck`,
+  `npm test -- --run` (**32 passed**, 2 files) and `npm run build` clean. A Chromium
+  Playwright check against a freshly seeded demo database (desktop 1440×900 and mobile
+  390×844) found no console errors and no axe violations. It found two layout problems,
+  both fixed: share rows were ~408 px tall because the full quality warning text wrapped
+  in a narrow column, and the page had horizontal overflow. After the fix rows are compact
+  and `scrollWidth` equals the viewport at both widths. Docs hygiene and packaging tests
+  (`pytest -q tests/test_docs_hygiene.py tests/test_packaging.py`) passed (7 passed) after
+  the README, CHANGELOG and PROJECT_STATUS updates.
+* PR #22 merged on 2027-01-01 as merge commit `408830e` (branch
+  `feat/14-archived-allocation-runs`, head `16ec308`); issue #14 is closed. CI run
+  `53150655461` on `408830e` passed all six active jobs (Dependency review skipped on
+  push) and Pages build and deployment run `53150654274` succeeded. Issue #16 received a
+  host-blocker comment and stays open (no RAPL/powercap or BTF on the build host).
+
 ## [0.2.1] - 2027-01-01
 
 ### Added

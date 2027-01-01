@@ -90,6 +90,7 @@ export interface AllocationRun {
   run_id: string;
   policy: string;
   policy_version: string;
+  policy_parameters: Record<string, unknown>;
   window_start: string;
   window_end: string;
   created_at: string;
@@ -240,6 +241,7 @@ export interface AllocationRecord {
   run_id: string;
   policy: string;
   policy_version: string;
+  policy_parameters: Record<string, unknown>;
   observation_ids: string[];
   trace_id: string;
   span_id: string;
@@ -390,6 +392,15 @@ export interface AllocationRunDetail extends AllocationsResponse {
 export interface AllocationRunsResponse {
   runs: AllocationRun[];
   total: number;
+}
+
+export interface AllocationRunDetailResponse {
+  run: AllocationRun;
+  allocations: AllocationRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  note: string;
 }
 
 export interface AllocationSummary {

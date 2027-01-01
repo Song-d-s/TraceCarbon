@@ -103,9 +103,14 @@ The wheel bundles the built React UI; the same build is attached to the
 release steps are in [docs/RELEASE.md](docs/RELEASE.md).
 
 The Windows PowerShell commands were executed for v0.2.0 on 2027-01-01. The POSIX
-commands use the same package and relative venv paths, but were not executed by the
-maintainer on a Linux or macOS host; CI runs the Python test suite on Ubuntu. If a shell
-step differs on your system, open an issue with the command and shell version.
+commands were not executed by the maintainer on a Linux or macOS host; the POSIX PyPI
+quick-start above was executed on 2027-01-01 inside a clean `python:3.12-slim` container
+(Python 3.12.16, `tracecarbon-otel[api,demo]==0.2.1` from PyPI) using
+`scripts/validate-posix-quickstart.sh`; it installed the package, seeded the synthetic
+demo, served the API and built UI, and read the seeded allocation run. That validates the
+published wheel in a clean Linux container, not a bare-metal Linux or macOS host; CI also
+runs the Python test suite on Ubuntu. If a shell step differs on your system, open an
+issue with the command and shell version.
 
 ### From source (for contributors)
 
@@ -582,7 +587,14 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
 - Database migration v2 adds a current-state `allocation_unattributed` table backfilled
   from existing run history; migration v3 adds an append-only `allocation_history` table
   backfilled from the shares current at upgrade time. The append-only `allocation_runs`
-  history is unchanged. There is no web UI for run history yet.
+  history is unchanged. The Services page has a read-only **Archived allocation runs**
+  panel that lists archived runs and opens one run's record, stored totals and archived
+  per-span shares (paginated) from the existing `GET /api/v1/allocations/runs` and
+  `GET /api/v1/allocations/runs/{run_id}` endpoints. Shares are labelled as surviving
+  history only, runs with no archived shares stay visible as missing (not zero), and
+  shares or totals are never summed across runs or policies. The
+  [live validation runbook](docs/LIVE_VALIDATION.md) tracks the open Kepler/Scaphandre
+  hardware check (issue #16); no live hardware validation is claimed yet.
 
 ## Roadmap
 
@@ -601,8 +613,10 @@ Priorities, not promises or dates. The current state and open risks are in
   (`tracecarbon export allocation-runs` and `GET /api/v1/export/allocation-runs`, contributed
   in PR #19); POSIX shell quick-starts alongside PowerShell; opt-in systemd/cron scheduled
   retention templates with dry-run-first guidance.
+* **Unreleased (issue #14):** read-only archived allocation-run view on the Services page
+  with provenance, run-stored totals and paginated surviving-history shares.
 * **Next (v0.2.x / v0.3):** live validation of Scaphandre and Kepler on a Linux host with
-  RAPL/powercap and BTF; web UI for allocation run history; harden from real user feedback.
+  RAPL/powercap and BTF; harden from real user feedback.
 * **Later:** adopt GSF SCI-for-OTel semantic conventions if and when they reach a stable
   status; Collector-side sampling provenance; additional time-series exports and
   cloud-bill reconciliation import kept separate from measurement evidence.
