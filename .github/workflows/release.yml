@@ -74,11 +74,18 @@ jobs:
       - name: Build and push image
         env:
           IMAGE: ghcr.io/gaurav09x/tracecarbon
+          # Buildx on ubuntu-latest otherwise adds provenance attestations; GHCR returns
+          # "denied" on the final manifest PUT for this image shape even though every
+          # layer uploaded, so emit a plain single-arch manifest tied to the repo label.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           SHA="sha-${GITHUB_SHA::7}"
-          docker build -t "$IMAGE:$VERSION" -t "$IMAGE:$SHA" -t "$IMAGE:latest" .
+          docker build --provenance=false --sbom=false \
+            --label "org.opencontainers.image.source=https://github.com/gaurav09x/TraceCarbon" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:$SHA" -t "$IMAGE:latest" .
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:$SHA"
           docker push "$IMAGE:latest"

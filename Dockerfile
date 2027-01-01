@@ -11,6 +11,11 @@ RUN npm run build
 # ---- stage 2: Python API + bundled UI -------------------------------------------
 FROM python:3.12-slim AS runtime
 
+LABEL org.opencontainers.image.source="https://github.com/gaurav09x/TraceCarbon" \
+      org.opencontainers.image.title="TraceCarbon" \
+      org.opencontainers.image.description="OpenTelemetry traces to transparent energy evidence and SCI drafts" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TRACECARBON_DB=/data/tracecarbon.db

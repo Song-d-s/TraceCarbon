@@ -17,7 +17,8 @@ All notable changes to TraceCarbon are documented here. The format follows
   `packages/tracecarbon/src/tracecarbon/webui` directory, verifies the wheel contains
   `tracecarbon/webui/index.html`, and `tracecarbon serve` falls back to that bundled UI when
   no local `apps/web/dist` exists. The release workflow also publishes
-  `ghcr.io/gaurav09x/tracecarbon` (`<version>`, `sha-<short>`, `latest`), publishes a
+  `ghcr.io/gaurav09x/tracecarbon` (`<version>`, `sha-<short>`, `latest`; OCI source/revision
+  labels and no provenance attestations so the final GHCR manifest is accepted), publishes a
   non-draft GitHub release, and includes a gated PyPI trusted-publishing job
   (`vars.PYPI_PUBLISH_ENABLED == 'true'`, environment `pypi`) with no stored token. Adds a
   standalone landing page (`docs/index.html` with `docs/.nojekyll`) for GitHub Pages,
