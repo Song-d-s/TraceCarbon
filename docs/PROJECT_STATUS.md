@@ -1052,6 +1052,26 @@ Local commands executed on 2027-01-01 (Windows, Python 3.11.9, Node 26.13.0):
 | `python -m build` after copying `apps/web/dist` into `packages/tracecarbon/src/tracecarbon/webui` | Built `tracecarbon_otel-0.2.0-py3-none-any.whl` (612,000 bytes) and `tracecarbon_otel-0.2.0.tar.gz` (9,193,940 bytes); wheel has 70 entries including 39 `webui/` files and `webui/index.html`; sdist also contains 39 `webui/` files including `index.html` |
 | Clean-venv install of `dist/tracecarbon_otel-0.2.0-py3-none-any.whl[api,demo]` | `importlib.metadata.version("tracecarbon-otel")` = `0.2.0`; `demo seed` populated 5,602 spans; `serve` from an empty working directory reported `UI served from ...site-packages\\tracecarbon\\webui`; `GET /api/v1/health` = `ok` / version `0.2.0`; `GET /` = `200` containing `TraceCarbon` |
 
-Release verification (tag `v0.2.0`, release workflow, GHCR pull, Pages, issue URLs and
-starter issues) is recorded below after it was actually run. PyPI publication is not
-claimed until the one-time trusted-publisher setup exists.
+Repository and discoverability state observed on 2027-01-01:
+
+* GitHub Actions CI run `53118408547` (commit `1fc8a19`, push to `main`): **Success** ?
+  all six active jobs green (Python 3.11 and 3.12 on Ubuntu and Windows, Web UI, Docker
+  build with Trivy image scan and Compose smoke test + Chromium/Firefox e2e); Dependency
+  review skipped on push.
+* GitHub Pages enabled from `main` / `/docs`; Pages build-and-deployment run
+  `53118572396` succeeded and <https://gaurav09x.github.io/TraceCarbon/> returned `200`
+  with the landing page content. Repository homepage set to the same URL.
+* GitHub Discussions enabled. Issue-template contact links now point at
+  `gaurav09x/TraceCarbon`; five scoped starter issues opened:
+  [#13 POSIX quick-start docs](https://github.com/gaurav09x/TraceCarbon/issues/13) (good
+  first issue), [#14 archived allocation-run UI](https://github.com/gaurav09x/TraceCarbon/issues/14),
+  [#15 scheduled retention example](https://github.com/gaurav09x/TraceCarbon/issues/15),
+  [#16 live Kepler/Scaphandre validation](https://github.com/gaurav09x/TraceCarbon/issues/16)
+  and [#17 cross-run time-series export](https://github.com/gaurav09x/TraceCarbon/issues/17)
+  (help wanted).
+* PyPI publication is **not** claimed: the trusted-publishing workflow job is gated behind
+  `vars.PYPI_PUBLISH_ENABLED == 'true'` and still needs the one-time PyPI pending-publisher
+  setup in `docs/RELEASE.md`.
+
+Release verification (tag `v0.2.0`, release workflow, GHCR pull, and PyPI status) is
+recorded below after it was actually run.
