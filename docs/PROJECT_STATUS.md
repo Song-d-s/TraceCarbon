@@ -1196,7 +1196,7 @@ Final documentation CI: run `53129477846` on `6e23241` (push to `main`) was **Su
 
 ## 12. Archived allocation-run UI (issue #14) and POSIX quick-start validation (2027-01-01)
 
-Implemented (uncommitted in the working tree at the time of writing):
+Implemented on branch `feat/14-archived-allocation-runs` (commit `d6775e4`, PR #22):
 
 * **Issue #14: read-only archived allocation-run view on the Services page.** New
   `apps/web/src/pages/ArchivedAllocationRuns.tsx` (`ArchivedAllocationRunsPanel`), rendered
@@ -1230,7 +1230,7 @@ Implemented (uncommitted in the working tree at the time of writing):
   wheel): install, `demo seed`, `serve` (API and built UI) and reading the seeded
   allocation run all succeeded. This is a clean-container validation, not a bare-metal
   Linux/macOS host run; README and CHANGELOG record it as such. `docs/LIVE_VALIDATION.md`
-  and `scripts/validate-posix-quickstart.sh` were added in the same working tree.
+  and `scripts/validate-posix-quickstart.sh` were added in the same pull request.
 
 Local checks (Windows, Node 26.13.0) after the #14 changes and review:
 
@@ -1243,5 +1243,6 @@ Local checks (Windows, Node 26.13.0) after the #14 changes and review:
 | `pytest -q tests/test_docs_hygiene.py tests/test_packaging.py` (repo root) | **7 passed** |
 
 Open items: issue #16 live Kepler/Scaphandre validation remains open and blocked on
-Linux hardware exposing RAPL/powercap and BTF; the local browser check did not run the
-full `npm run test:e2e` suite. No commit or push has been made for the #14 change.
+Linux hardware exposing RAPL/powercap and BTF; a host-blocker comment was posted on issue
+#16 on 2027-01-01. The local browser check did not run the full `npm run test:e2e`
+suite.
