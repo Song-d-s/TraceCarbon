@@ -45,6 +45,11 @@ All notable changes to TraceCarbon are documented here. The format follows
   and `scrollWidth` equals the viewport at both widths. Docs hygiene and packaging tests
   (`pytest -q tests/test_docs_hygiene.py tests/test_packaging.py`) passed (7 passed) after
   the README, CHANGELOG and PROJECT_STATUS updates.
+* PR #22 merged on 2027-01-01 as merge commit `408830e` (branch
+  `feat/14-archived-allocation-runs`, head `16ec308`); issue #14 is closed. CI run
+  `53150655461` on `408830e` passed all six active jobs (Dependency review skipped on
+  push) and Pages build and deployment run `53150654274` succeeded. Issue #16 received a
+  host-blocker comment and stays open (no RAPL/powercap or BTF on the build host).
 
 ## [0.2.1] - 2027-01-01
 

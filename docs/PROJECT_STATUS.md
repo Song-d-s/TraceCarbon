@@ -1196,7 +1196,8 @@ Final documentation CI: run `53129477846` on `6e23241` (push to `main`) was **Su
 
 ## 12. Archived allocation-run UI (issue #14) and POSIX quick-start validation (2027-01-01)
 
-Implemented on branch `feat/14-archived-allocation-runs` (commit `d6775e4`, PR #22):
+Implemented and merged: branch `feat/14-archived-allocation-runs` (commits `d6775e4`,
+`16ec308`), PR #22 merged on 2027-01-01 as merge commit `408830e`; issue #14 is closed.
 
 * **Issue #14: read-only archived allocation-run view on the Services page.** New
   `apps/web/src/pages/ArchivedAllocationRuns.tsx` (`ArchivedAllocationRunsPanel`), rendered
@@ -1242,7 +1243,16 @@ Local checks (Windows, Node 26.13.0) after the #14 changes and review:
 | `npm run build` | Succeeded; `dist/` built |
 | `pytest -q tests/test_docs_hygiene.py tests/test_packaging.py` (repo root) | **7 passed** |
 
+Merge verification for `408830e`:
+
+* CI run `53150655461` (push to `main`): **Success** — all six active jobs green
+  (Python 3.11/3.12 on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose
+  smoke/e2e); Dependency review skipped on push.
+* Pages build and deployment run `53150654274`: **Success**.
+* Issue #14 closed automatically by the merge; issue #16 received a host-blocker comment
+  (<https://github.com/gaurav09x/TraceCarbon/issues/16#issuecomment-8282717040>) and stays
+  open.
+
 Open items: issue #16 live Kepler/Scaphandre validation remains open and blocked on
-Linux hardware exposing RAPL/powercap and BTF; a host-blocker comment was posted on issue
-#16 on 2027-01-01. The local browser check did not run the full `npm run test:e2e`
-suite.
+Linux hardware exposing RAPL/powercap and BTF. The local browser check did not run the
+full `npm run test:e2e` suite.
