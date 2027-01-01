@@ -85,7 +85,6 @@ export interface UnattributedSlice {
 }
 
 export interface AllocationRun {
-  policy_parameters?: Record<string, unknown>;
   schema_version: string;
   run_id: string;
   policy: string;
@@ -382,11 +381,6 @@ export interface AllocationsResponse {
   total: number;
   limit: number;
   offset: number;
-}
-
-export interface AllocationRunDetail extends AllocationsResponse {
-  run: AllocationRun;
-  note: string;
 }
 
 export interface AllocationRunsResponse {
