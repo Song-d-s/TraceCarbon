@@ -1063,8 +1063,9 @@ Repository and discoverability state observed on 2027-01-01:
 * GitHub Pages enabled from `main` / `/docs`; Pages build-and-deployment run
   `53118572396` succeeded and <https://gaurav09x.github.io/TraceCarbon/> returned `200`
   with the landing page content. Repository homepage set to the same URL.
-* GitHub Discussions enabled. Issue-template contact links now point at
-  `gaurav09x/TraceCarbon`; five scoped starter issues opened:
+* GitHub Discussions enabled with welcome thread
+  [#18](https://github.com/gaurav09x/TraceCarbon/discussions/18). Issue-template contact
+  links now point at `gaurav09x/TraceCarbon`; five scoped starter issues opened:
   [#13 POSIX quick-start docs](https://github.com/gaurav09x/TraceCarbon/issues/13) (good
   first issue), [#14 archived allocation-run UI](https://github.com/gaurav09x/TraceCarbon/issues/14),
   [#15 scheduled retention example](https://github.com/gaurav09x/TraceCarbon/issues/15),
@@ -1075,6 +1076,9 @@ Repository and discoverability state observed on 2027-01-01:
   `vars.PYPI_PUBLISH_ENABLED == 'true'` and still needs the one-time PyPI pending-publisher
   setup in `docs/RELEASE.md`.
 
+* CI run `53122256045` on docs commit `ec6e6a2` (push to `main`): **Success** - all six
+  active jobs green (Dependency review skipped on push); Pages build-and-deployment run
+  `53122254511` also succeeded.
 * Follow-up fix: the first `v0.2.0` release run `53120762404` succeeded for the wheel/sdist,
   GitHub release and skipped PyPI job but the container job failed with GHCR
   `error from registry: denied` after every layer uploaded. Root cause was the default
