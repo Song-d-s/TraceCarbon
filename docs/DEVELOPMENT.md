@@ -81,17 +81,6 @@ During development run the API in one terminal:
 
 and the Vite dev server in another. The production bundle is served at `/` by FastAPI.
 
-On Services, **Archived allocation runs** browses up to 100 recent run records. Select one
-run to inspect the original policy, window, warnings and stored totals plus a paginated
-view of surviving archived shares. Missing shares after pruning or a pre-archive migration
-are labelled missing, not zero energy. Original totals are never recomputed from the
-surviving shares or summed across runs. The current-state service and policy tables remain
-separate. The sidebar API token applies to both archive endpoints.
-
-See the [desktop](screenshots/desktop-archived-allocations.png) and
-[mobile](screenshots/mobile-archived-allocations.png) archive screens, captured with the
-project's synthetic demo data; the displayed values are not real measurements.
-
 ## Browser/UI checks
 
 Playwright is installed as a dev dependency of `apps/web`. By default the check uses a
