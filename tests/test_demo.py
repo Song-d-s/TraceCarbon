@@ -105,7 +105,7 @@ def test_clear_demo_data_removes_all_rows_but_keeps_schema(db):
         "sci_reports",
     ):
         assert db.conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"] == 0
-    assert db.schema_version() == 2
+    assert db.schema_version() == 3
 
 
 def test_invalid_windows_are_rejected(db):

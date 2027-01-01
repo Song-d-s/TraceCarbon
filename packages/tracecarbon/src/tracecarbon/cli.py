@@ -28,6 +28,7 @@ from .fetch import (
 from .retention import DURATION_HELP, RetentionError, cutoff_from_now
 from .schemas import SCICalculationRequest, utcnow
 from .service import (
+    AllocationRunNotFound,
     allocation_by_service,
     correlation_summary,
     create_sci_report,
@@ -368,6 +369,7 @@ def cmd_export(args: argparse.Namespace) -> int:
                 service=args.service,
                 policy=args.policy,
                 source=args.source,
+                run_id=args.run_id,
             )
         else:
             text = export_unattributed_csv(
@@ -377,8 +379,9 @@ def cmd_export(args: argparse.Namespace) -> int:
                 service=args.service,
                 policy=args.policy,
                 source=args.source,
+                run_id=args.run_id,
             )
-    except (AllocationPolicyError, ValueError) as exc:
+    except (AllocationRunNotFound, AllocationPolicyError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
@@ -751,6 +754,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_exp_alloc.add_argument("--source", help="Only shares derived from observations of this source")
     p_exp_alloc.add_argument(
+        "--run-id",
+        help="Export only the archived shares of this allocation run instead of current shares",
+    )
+    p_exp_alloc.add_argument(
         "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
     )
     p_exp_alloc.set_defaults(func=cmd_export)
@@ -768,6 +775,10 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Only slices from this policy id (supported: {policy_ids})",
     )
     p_exp_unattr.add_argument("--source", help="Only slices derived from observations of this source")
+    p_exp_unattr.add_argument(
+        "--run-id",
+        help="Export only the unattributed slices recorded in this allocation run's payload",
+    )
     p_exp_unattr.add_argument(
         "--out", help="write the CSV to this file instead of stdout (prints a JSON summary); - means stdout"
     )

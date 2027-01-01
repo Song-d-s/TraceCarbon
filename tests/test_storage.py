@@ -19,7 +19,7 @@ def test_migration_is_idempotent_and_reports_schema_version(tmp_path: Path):
     db = Database(tmp_path / "m.db")
     db.migrate()
     db.migrate()
-    assert db.schema_version() == 2
+    assert db.schema_version() == 3
     tables = {
         r["name"] for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
     }
@@ -28,6 +28,7 @@ def test_migration_is_idempotent_and_reports_schema_version(tmp_path: Path):
         "observations",
         "allocation_runs",
         "allocations",
+        "allocation_history",
         "allocation_unattributed",
         "sci_reports",
         "schema_migrations",
@@ -92,6 +93,16 @@ def test_allocations_replace_previous_records_for_same_observations(
     assert len(runs) == 2
     assert runs[0].run_id == run2.run_id
     assert db.conn.execute("SELECT COUNT(*) AS c FROM allocation_runs").fetchone()["c"] == 2
+    # Both runs' per-span shares are archived, even though only the latest is current.
+    first_history, first_total = db.query_allocation_history(run_id=run.run_id, limit=100)
+    second_history, second_total = db.query_allocation_history(run_id=run2.run_id, limit=100)
+    assert first_total == 1 and second_total == 1
+    assert first_history[0].run_id == run.run_id
+    assert second_history[0].run_id == run2.run_id
+    assert first_history[0].allocation_id != second_history[0].allocation_id
+    # Re-writing the same record objects is idempotent in the archive.
+    db.replace_allocations([obs.observation_id], records2, run2)
+    assert db.conn.execute("SELECT COUNT(*) AS c FROM allocation_history").fetchone()["c"] == 2
 
 
 def test_allocations_switch_policy_without_double_counting(db: Database, make_observation, make_span, t0):
@@ -118,6 +129,24 @@ def test_allocations_switch_policy_without_double_counting(db: Database, make_ob
     assert by_weighted[0].run_id == weighted_run.run_id
     # Both runs remain in the append-only run history.
     assert len(db.allocation_runs(limit=10)) == 2
+    # Per-run archived shares keep the replaced policy's result for its own run only.
+    equal_history, equal_history_total = db.query_allocation_history(run_id=equal_run.run_id, limit=100)
+    weighted_history, weighted_history_total = db.query_allocation_history(
+        run_id=weighted_run.run_id, limit=100
+    )
+    assert equal_history_total == 1 and weighted_history_total == 1
+    assert equal_history[0].policy == "concurrent-equal-share/v1"
+    assert equal_history[0].allocated_joules == pytest.approx(60.0)
+    assert weighted_history[0].policy == CPU_TIME_POLICY_ID
+    assert weighted_history[0].allocated_joules == pytest.approx(60.0)
+    filtered, filtered_total = db.query_allocation_history(
+        run_id=equal_run.run_id, policy="concurrent-equal-share/v1", limit=100
+    )
+    assert filtered_total == 1 and filtered[0].allocation_id == equal_history[0].allocation_id
+    none, none_total = db.query_allocation_history(
+        run_id=equal_run.run_id, policy=CPU_TIME_POLICY_ID, limit=100
+    )
+    assert none == [] and none_total == 0
 
 
 def test_allocation_runs_with_equal_timestamps_list_newest_insert_first(
@@ -158,6 +187,28 @@ def test_query_allocations_filters_and_pagination(db: Database, make_observation
     assert total == 2
     assert {page1[0].span_id, page2[0].span_id} == {"a1", "a2"}
     assert db.query_allocations(trace_id="missing", limit=10) == ([], 0)
+
+
+def test_get_allocation_run_and_history_pagination(db: Database, make_observation, make_span, t0):
+    observations = [make_observation(value=60.0, unit="J", start=t0, end=t0 + timedelta(seconds=10))]
+    spans = [
+        make_span(span_id="a1", trace_id="t1", start=t0, end=t0 + timedelta(seconds=10)),
+        make_span(span_id="a2", trace_id="t2", start=t0, end=t0 + timedelta(seconds=10)),
+    ]
+    records, run = allocate(observations, spans)
+    db.insert_spans(spans)
+    db.insert_observations(observations)
+    db.replace_allocations([observations[0].observation_id], records, run)
+    stored = db.get_allocation_run(run.run_id)
+    assert stored is not None and stored.run_id == run.run_id
+    assert db.get_allocation_run("alr_missing") is None
+    page1, total = db.query_allocation_history(run_id=run.run_id, limit=1, offset=0)
+    page2, _ = db.query_allocation_history(run_id=run.run_id, limit=1, offset=1)
+    assert total == 2
+    assert {page1[0].span_id, page2[0].span_id} == {"a1", "a2"}
+    assert db.query_allocation_history(run_id="alr_missing", limit=10) == ([], 0)
+    assert db.query_allocation_history(run_id=run.run_id, service="svc", limit=10)[1] == 2
+    assert db.query_allocation_history(run_id=run.run_id, service="other", limit=10) == ([], 0)
 
 
 def test_sci_report_roundtrip_and_listing(db: Database):
@@ -275,8 +326,8 @@ def test_v1_database_migrates_and_backfills_current_unattributed(
     legacy.close()
 
     upgraded = Database(path)
-    assert upgraded.migrate() == [2]
-    assert upgraded.schema_version() == 2
+    assert upgraded.migrate() == [2, 3]
+    assert upgraded.schema_version() == 3
     row = upgraded.conn.execute("SELECT * FROM allocation_unattributed").fetchone()
     assert row["observation_id"] == obs.observation_id
     assert row["run_id"] == run.run_id
@@ -284,6 +335,11 @@ def test_v1_database_migrates_and_backfills_current_unattributed(
     assert row["policy_version"] == run.policy_version
     assert row["service_name"] == run.unattributed[0].service_name
     assert row["joules"] == pytest.approx(30.0)
+    # The migration also archives the shares that were current at upgrade time.
+    archived, total = upgraded.query_allocation_history(run_id=run.run_id)
+    assert total == len(records)
+    assert [r.allocation_id for r in archived] == [r.allocation_id for r in records]
+    assert archived[0].run_id == run.run_id
     upgraded.close()
 
 

@@ -190,6 +190,9 @@ tracecarbon prune --db data/tracecarbon.db --older-than 12h --now 2026-12-30T00:
   * `allocations` and `allocation_unattributed`: the parent observation's `period_end <
     cutoff` — and also any orphan row whose observation no longer exists. These are deleted
     before `observations`.
+  * `allocation_history`: the parent observation's `period_end < cutoff`, any orphan
+    observation row, the run's `window_end < cutoff`, or any orphan run row. Deleted before
+    `observations` and `allocation_runs`.
   * `observations`: `period_end < cutoff`.
   * `spans`: `end_time < cutoff`.
   * `allocation_runs`: `window_end < cutoff` (append-only run history is aged separately
@@ -219,8 +222,9 @@ tracecarbon prune --db data/tracecarbon.db --older-than 12h --now 2026-12-30T00:
 2. **Selective SQLite edits** remain possible while the server is stopped if a retention
    policy needs a different rule than age (for example delete one trace id or redact a
    value); schema and tables are in [DATA_MODEL.md](DATA_MODEL.md). Delete derived rows
-   (allocations, unattributed slices, runs, reports) you no longer want alongside the
-   source rows unless you accept previously computed snapshots remaining.
+   (current allocations, archived `allocation_history` shares, unattributed slices, runs,
+   reports) you no longer want alongside the source rows unless you accept previously
+   computed snapshots remaining.
 3. **Back up** by copying the stopped database file (or use `sqlite3 ... ".backup"`).
 
 Notes:

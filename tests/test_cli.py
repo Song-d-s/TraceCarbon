@@ -50,7 +50,7 @@ def test_demo_seed_status_allocate_correlate_flow(tmp_path, capsys):
     code, out, _ = run_cli(capsys, "status", "--db", db)
     status = json.loads(out)
     assert status["version"] == __version__
-    assert status["schema_version"] == 2
+    assert status["schema_version"] == 3
     assert status["spans"] == seeded["spans"]
     assert status["observations"] == seeded["observations"]
     assert status["sci_reports"] == 2

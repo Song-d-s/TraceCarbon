@@ -71,7 +71,7 @@ def test_health_reports_versions_and_storage(client):
     assert body["status"] == "ok"
     assert body["api_version"] == "v1"
     assert body["schema_version"] == "1.0"
-    assert body["storage"]["schema_version"] == 2
+    assert body["storage"]["schema_version"] == 3
     assert body["storage"]["spans"] == 0
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Cache-Control"] == "no-store"
@@ -123,6 +123,7 @@ def test_openapi_documents_versioned_routes(client):
         "/api/v1/allocations",
         "/api/v1/allocations/run",
         "/api/v1/allocations/runs",
+        "/api/v1/allocations/runs/{run_id}",
         "/api/v1/allocations/summary",
         "/api/v1/allocations/{allocation_id}",
         "/api/v1/import",

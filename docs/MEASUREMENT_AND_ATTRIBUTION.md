@@ -412,8 +412,12 @@ the **current** stored shares (`allocations`) and current unattributed slices
   range (`period_end > start` and `period_start < end`), report each selected window's
   full observation bounds, and reject `end <= start` (API `422`, CLI exit `2`).
 * **Limits.** This is a current-state projection, not a historical time series of reruns;
-  prior policy results remain inspectable through `GET /api/v1/allocations/runs` and each
-  run's payload. The response does not compute carbon or SCI, does not re-attribute
+  prior policy results remain inspectable through `GET /api/v1/allocations/runs`, one
+  run's detail at `GET /api/v1/allocations/runs/{run_id}`, archived per-run shares in
+  `allocation_history` (migration v3), and per-run CSV exports (`--run-id` / `?run_id=`).
+  A pre-v3 run whose shares were overwritten before upgrade has a payload but no archived
+  shares. Per-run exports never combine runs, policies or observation windows. The
+  response does not compute carbon or SCI, does not re-attribute
   unattributed energy, and does not merge observation windows: allocation itself skips
   overlapping windows for the same target, and the summary never adds shares from
   different observation windows or policies together.

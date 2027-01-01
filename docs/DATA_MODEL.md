@@ -1,6 +1,6 @@
 # Data Model
 
-Schema version string: `1.0` (`SCHEMA_VERSION`). Database migration version: `2`.
+Schema version string: `1.0` (`SCHEMA_VERSION`). Database migration version: `3`.
 Both are exposed by `/api/v1/health`. Models use Pydantic v2 with `extra="forbid"`.
 
 ## Entity map
@@ -45,6 +45,16 @@ erDiagram
         real allocated_joules
         text payload
     }
+    ALLOCATION_HISTORY {
+        text allocation_id PK
+        text run_id
+        text policy
+        text observation_id
+        text trace_id
+        text span_id
+        real allocated_joules
+        text payload
+    }
     SCI_REPORTS {
         text report_id PK
         text status
@@ -66,6 +76,8 @@ erDiagram
     SPANS ||--o{ ALLOCATIONS : "span_id"
     OBSERVATIONS ||--o{ ALLOCATIONS : "observation_id"
     ALLOCATION_RUNS ||--o{ ALLOCATIONS : "run_id"
+    ALLOCATION_RUNS ||--o{ ALLOCATION_HISTORY : "run_id"
+    OBSERVATIONS ||--o{ ALLOCATION_HISTORY : "observation_id"
     OBSERVATIONS ||--o| ALLOCATION_UNATTRIBUTED : "observation_id"
     ALLOCATION_RUNS ||--o{ ALLOCATION_UNATTRIBUTED : "run_id"
 ```
@@ -143,7 +155,9 @@ policy/version, `policy_parameters` (effective parameters of the selected policy
 for payloads stored before v0.2), engine version, warnings and a list of unattributed
 slices. Runs are an append-only audit history; a new run for the same observations
 replaces those observations' rows in `allocations` regardless of which policy produced
-them, but does not delete old runs.
+them, but does not delete old runs. The payload's `unattributed` list is also the
+per-run archive for unattributed slices, because the current-state
+`allocation_unattributed` table replaces them on rerun.
 
 ## `allocations`
 
@@ -158,6 +172,26 @@ always come from its latest run; filter records by `policy` to inspect a specifi
 
 Indexes: `trace_id`, `span_id`, `service_name`, `run_id`, `observation_id`.
 
+## `allocation_history` (migration 3)
+
+Append-only archive with one row per allocation share ever produced, using the same
+columns and full `AllocationRecord` payload as `allocations` (`allocation_id` PK,
+`run_id`, `policy`, `observation_id`, `trace_id`, `span_id`, `service_name`,
+`policy_version`, `allocated_joules`, `evidence_class`, `payload`, …). Indexes:
+`run_id`, `observation_id`, `trace_id`, `span_id`, `service_name`.
+
+`Database.replace_allocations` inserts every new record into both `allocations`
+(current state) and `allocation_history` (archive) in the same transaction, holding the
+same `AllocationRecord` object generated once by `allocate()`; re-writing the same
+record ids is ignored rather than duplicated. A rerun therefore never changes an earlier
+run's archived shares. Migration v3 creates the table and backfills it from the rows
+that are current in `allocations` at upgrade time. Per-span shares from earlier runs
+that were overwritten before the upgrade cannot be recovered; those older runs keep their
+`allocation_runs` payload (including unattributed slices) but have no archived shares.
+The archive is read-only through `GET /api/v1/allocations/runs/{run_id}`,
+`tracecarbon export allocations --run-id`, `GET /api/v1/export/allocations?run_id=...`,
+and per-run unattributed export from the run payload.
+
 ## `allocation_unattributed` (migration 2)
 
 Current-state projection of the unattributed slices from the latest run that touched each
@@ -169,7 +203,8 @@ observation. One row per observation at most (`observation_id` PK): `run_id`, `p
 `Database.replace_allocations` deletes rows for every touched observation id and inserts
 the run's unattributed slices in the same transaction as `allocations`, so a run can never
 leave a stale unattributed slice from another policy or an earlier run. `allocation_runs`
-remains the append-only history. Migration v2 backfills this table from stored run
+remains the append-only history, and its payload keeps each run's own unattributed slices
+for per-run export. Migration v2 backfills this table from stored run
 payloads: an observation that still has current allocation rows takes its slice only from
 the run that produced those rows; an observation with no current rows takes the slice from
 the most recent run that recorded one.
@@ -200,22 +235,25 @@ clearly separate from stored evidence and change when new spans or observations 
 | `GET /api/v1/measurements/{observation_id}` | `derived_scalar` | Power × window duration (or the equivalent single-window derivation) for the allocation engine; labelled computed, never written to `observations` |
 | `GET /api/v1/measurements/{observation_id}` | `coverage` | Windows of the same source, measurement type and exact target JSON are merged as half-open intervals. Gaps are reported only *between* the first and last stored window; nothing is claimed before or after them. `missing_intervals` is capped at 20 with `missing_intervals_total` and `missing_intervals_truncated` |
 | `GET /api/v1/measurements/{observation_id}` | `correlation` | Spans currently matching this observation under the correlation rules, grouped into up to 20 recent traces (`traces_truncated`); spans for which this observation is only an ambiguous candidate are counted separately (`ambiguous_spans`) |
-| `GET /api/v1/allocations/{allocation_id}` | — | Returns one stored `AllocationRecord`; `404` when unknown |
+| `GET /api/v1/allocations/{allocation_id}` | — | Returns one stored current `AllocationRecord`; `404` when unknown |
+| `GET /api/v1/allocations/runs/{run_id}` | `run`, `allocations`, `total`, `limit`, `offset`, `note` | One append-only run payload plus its `allocation_history` shares (paginated, read-only); `404` when the run is unknown, empty `allocations` for a pre-v3 run with no archived shares |
 | `GET /api/v1/allocations/by-service` | `services`, `unattributed`, `unallocated_observations`, `totals_by_policy`, `policies` | Read-only grouping of current shares by `(service, policy)` and observation window; unattributed energy from `allocation_unattributed`; conservation per policy; never summed across policies or overlapping observation windows |
 
 The underlying tables (`observations`, `allocations`, `sci_reports`, …) never contain
 these projections.
 
-## CSV exports (read-only, current state)
+## CSV exports (read-only)
 
 Three separate export kinds keep evidence categories distinct — they are never merged
-into one unlabelled table:
+into one unlabelled table. By default they export current state; `allocations` and
+`unattributed` also accept `run_id` (CLI `--run-id`, API `?run_id=...`) to export one
+archived run instead.
 
 | Kind | Source | CLI / API | Fixed columns |
 |---|---|---|---|
 | `observations` (`OBSERVATION_COLUMNS`) | `observations` | `tracecarbon export observations` · `GET /api/v1/export/observations` | `observation_id`, `schema_version`, `source`, `source_version`, `adapter`, `measurement_type`, `value`, `unit`, `normalized_value`, `normalized_unit`, `period_start`, `period_end`, `window_duration_seconds`, `sampled_at`, `direct_measurement`, `method`, `evidence_class`, `collection_method`, `quality_grade`, `quality_warnings`, `quality_limitations`, `target_label`, `service_name`, `service_namespace`, `service_instance_id`, `deployment_environment`, `host_name`, `host_id`, `container_id`, `container_name`, `k8s_pod_name`, `k8s_namespace`, `k8s_node_name`, `k8s_container_name`, `k8s_deployment_name`, `process_pid`, `process_owner`, `cloud_provider`, `cloud_region`, `cloud_platform`, `hardware`, `raw_source_file`, `raw_row`, `raw_imported_from`, `raw_extra`, `created_at` |
-| `allocations` (`ALLOCATION_COLUMNS`) | `allocations` joined to its observation | `tracecarbon export allocations` · `GET /api/v1/export/allocations` | `allocation_id`, `schema_version`, `run_id`, `policy`, `policy_version`, `policy_parameters`, `observation_ids`, `observation_source`, `observation_period_start`, `observation_period_end`, `observation_measurement_type`, `observation_value`, `observation_unit`, `observation_normalized_value`, `observation_normalized_unit`, `observation_evidence_class`, `trace_id`, `span_id`, `service_name`, `target_basis`, `allocated_joules`, `allocated_unit`, `allocated_kwh`, `evidence_class`, `basis`, `inputs`, `quality_grade`, `quality_warnings`, `quality_limitations`, `assumptions`, `limitations`, `engine_version`, `computed_at` |
-| `unattributed` (`UNATTRIBUTED_COLUMNS`) | `allocation_unattributed` joined to its observation | `tracecarbon export unattributed` · `GET /api/v1/export/unattributed` | `observation_id`, `window_start`, `window_end`, `service_name` (observation target label only), `policy`, `policy_version`, `run_id`, `unattributed_joules`, `unattributed_kwh`, `observation_source`, `observation_measurement_type`, `observation_evidence_class` |
+| `allocations` (`ALLOCATION_COLUMNS`) | `allocations` (or `allocation_history` with `run_id`) joined to its observation | `tracecarbon export allocations [--run-id]` · `GET /api/v1/export/allocations[?run_id=...]` | `allocation_id`, `schema_version`, `run_id`, `policy`, `policy_version`, `policy_parameters`, `observation_ids`, `observation_source`, `observation_period_start`, `observation_period_end`, `observation_measurement_type`, `observation_value`, `observation_unit`, `observation_normalized_value`, `observation_normalized_unit`, `observation_evidence_class`, `trace_id`, `span_id`, `service_name`, `target_basis`, `allocated_joules`, `allocated_unit`, `allocated_kwh`, `evidence_class`, `basis`, `inputs`, `quality_grade`, `quality_warnings`, `quality_limitations`, `assumptions`, `limitations`, `engine_version`, `computed_at` |
+| `unattributed` (`UNATTRIBUTED_COLUMNS`) | `allocation_unattributed` (or one run payload's `unattributed` list with `run_id`) joined to its observation | `tracecarbon export unattributed [--run-id]` · `GET /api/v1/export/unattributed[?run_id=...]` | `observation_id`, `window_start`, `window_end`, `service_name` (observation target label only), `policy`, `policy_version`, `run_id`, `unattributed_joules`, `unattributed_kwh`, `observation_source`, `observation_measurement_type`, `observation_evidence_class` |
 
 Serialization rules: UTF-8 without BOM, `\n` line endings, minimal CSV quoting, floats as
 Python `repr`, booleans as `true`/`false`, UTC ISO-8601 datetimes, dict/list cells as
@@ -225,8 +263,12 @@ computed_at, observation_id, service_name, span_id, allocation_id)`; unattribute
 `(window_start, window_end, observation_id)`. Filters: `start`/`end` select overlapping
 observations but always export the full stored window; `source`, `service`, `policy`,
 `measurement_type`, `evidence_class` narrow rows (unattributed `service` filters on the
-slice's observation-label text). Only current shares are exported (the same state the
-by-service breakdown reads), and rows from different policies are never summed.
+slice's observation-label text). Without `run_id`, only current shares/slices are
+exported (the same state the by-service breakdown reads). With `run_id`, rows come only
+from that run's archived shares or payload, joined to whatever observations survive;
+the run must exist (`404` in the API, CLI exit `2`), and a pre-v3 run without archived
+shares yields a header-only allocations CSV. Rows from different runs, policies or
+observation windows are never summed.
 `allocated_kwh` and `unattributed_kwh` are derived as joules / 3,600,000; all other
 numeric fields are stored/derived as labelled in the column names.
 
@@ -235,8 +277,9 @@ numeric fields are stored/derived as labelled in the column names.
 `Database.prune(cutoff)` deletes rows whose age predicate is **strictly** less than the
 cutoff (`period_end`, `end_time`, `window_end` or `created_at`), in one transaction and in
 this order: `allocations` and `allocation_unattributed` (when the parent observation's
-`period_end < cutoff` or the observation row is missing), `observations`, `spans`,
-`allocation_runs`, `sci_reports`. A row exactly at the cutoff is kept. `--dry-run` uses the
+`period_end < cutoff` or the observation row is missing), `allocation_history` (when its
+observation is old/missing **or** its allocation run is old/missing), `observations`,
+`spans`, `allocation_runs`, `sci_reports`. A row exactly at the cutoff is kept. `--dry-run` uses the
 same predicates for counts without modifying the database; `VACUUM` runs only after commit
 when requested. There is no schema change and no soft-delete flag. Operator details and
 caveats are in [SECURITY.md](SECURITY.md).
@@ -257,6 +300,7 @@ Unknown units and dimension mismatches raise validation errors (API `422`).
 * Spans: primary key `span_id`, `INSERT OR IGNORE`.
 * Observations: deterministic `observation_id`.
 * Allocation: delete rows for touched observation ids (shares and current unattributed
-  slices) + insert new rows + insert run in a single transaction.
+  slices) + insert new shares and append the same records to `allocation_history`
+  (`INSERT OR IGNORE` on `allocation_id`) + insert run in a single transaction.
 * SCI: `report_sha256` over canonical content; every calculation stores a new report id
   with the same hash for identical inputs.

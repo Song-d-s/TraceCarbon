@@ -43,9 +43,11 @@ from ..schemas import (
 )
 from ..sci import report_to_markdown
 from ..service import (
+    AllocationRunNotFound,
     adapters_payload,
     allocation_by_service,
     allocation_policies_payload,
+    allocation_run_detail,
     allocation_summary,
     correlation_summary,
     create_sci_report,
@@ -566,6 +568,22 @@ def create_app(
         return {"runs": [r.model_dump(mode="json") for r in runs], "total": len(runs)}
 
     @app.get(
+        "/api/v1/allocations/runs/{run_id}",
+        tags=["allocations"],
+        summary="One allocation run with its archived per-run shares (read-only)",
+    )
+    def get_allocation_run(
+        db: DbDep,
+        run_id: str,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, Any]:
+        try:
+            return allocation_run_detail(db, run_id, limit=limit, offset=offset)
+        except AllocationRunNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get(
         "/api/v1/allocations/summary", tags=["allocations"], summary="Allocated energy totals for a scope"
     )
     def get_allocation_summary(
@@ -648,6 +666,7 @@ def create_app(
         service: str | None = None,
         policy: str | None = None,
         source: str | None = None,
+        run_id: str | None = None,
     ) -> Response:
         start, end = window
         try:
@@ -658,7 +677,10 @@ def create_app(
                 service=service or None,
                 policy=policy or None,
                 source=source or None,
+                run_id=run_id or None,
             )
+        except AllocationRunNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:  # includes unknown policy and inverted window
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return _csv_response(text, "tracecarbon-allocations.csv")
@@ -675,6 +697,7 @@ def create_app(
         service: str | None = None,
         policy: str | None = None,
         source: str | None = None,
+        run_id: str | None = None,
     ) -> Response:
         start, end = window
         try:
@@ -685,7 +708,10 @@ def create_app(
                 service=service or None,
                 policy=policy or None,
                 source=source or None,
+                run_id=run_id or None,
             )
+        except AllocationRunNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return _csv_response(text, "tracecarbon-unattributed.csv")

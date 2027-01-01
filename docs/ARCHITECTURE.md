@@ -140,6 +140,7 @@ the variable unset or empty nothing changes. See [SECURITY.md](SECURITY.md).
 | POST | `/api/v1/allocations/run` | Run and store an allocation for a window with an optional `policy` id (default `concurrent-equal-share/v1`; unknown policy `422`) |
 | GET | `/api/v1/allocations` | Paginated allocation records (filter by trace, span, service, run, policy) |
 | GET | `/api/v1/allocations/runs` | Recent allocation runs |
+| GET | `/api/v1/allocations/runs/{run_id}` | One run payload plus paginated archived per-run shares from `allocation_history` (`404` if unknown; empty shares for pre-v3 runs without archived shares) |
 | GET | `/api/v1/allocations/summary` | Allocated totals for a trace/service/span scope |
 | GET | `/api/v1/allocations/by-service` | Read-only per-service breakdown of current shares by policy and observation window, with unattributed energy, conservation and unallocated observations (filters: `service`, `policy`, `start`, `end`) |
 | GET | `/api/v1/allocations/{allocation_id}` | One stored allocation record (404 if unknown) |
@@ -148,8 +149,8 @@ the variable unset or empty nothing changes. See [SECURITY.md](SECURITY.md).
 | GET | `/api/v1/sci/reports/{report_id}` | One report with steps, warnings, hash and disclaimer |
 | GET | `/api/v1/sci/reports/{report_id}/export` | `?format=markdown` or `?format=json` attachment |
 | GET | `/api/v1/export/observations` | Deterministic current-state CSV (`text/csv` attachment) of stored observations (filters: `start`, `end`, `source`, `service`, `measurement_type`, `evidence_class`; unknown policy/enum or inverted window `422`) |
-| GET | `/api/v1/export/allocations` | Deterministic CSV of current allocation shares joined to their observation (filters: `start`, `end`, `source`, `service`, `policy`; never summed) |
-| GET | `/api/v1/export/unattributed` | Deterministic CSV of current observation-level unattributed slices (same filters; `service` matches the observation-label text) |
+| GET | `/api/v1/export/allocations` | Deterministic CSV of current allocation shares joined to their observation, or one archived run with `run_id` (filters: `start`, `end`, `source`, `service`, `policy`, `run_id`; unknown run `404`; never summed) |
+| GET | `/api/v1/export/unattributed` | Deterministic CSV of current observation-level unattributed slices, or one run's payload slices with `run_id` (same filters; `service` matches the observation-label text; unknown run `404`) |
 | POST | `/api/v1/import` | Multipart measurement snapshot import with identity fields |
 | POST | `/api/v1/fetch/kepler` | Query a Prometheus-compatible `/api/v1/query_range` for a Kepler counter and import the rendered snapshot; returns `{"fetch": ..., "import": ...}` (`422` bad request or parser refusal, `502` upstream failure) |
 | POST | `/api/v1/fetch/scaphandre` | Query a Prometheus-compatible `/api/v1/query_range` for one selected Scaphandre metric (host power default, host energy, or process power) and import the type-correct rendered snapshot; same response shape and error codes as the Kepler fetch |
@@ -170,8 +171,10 @@ the variable unset or empty nothing changes. See [SECURITY.md](SECURITY.md).
 
 Single SQLite file (default `data/tracecarbon.db`, override `TRACECARBON_DB` or
 `--db`). WAL journal mode, `synchronous=NORMAL`. Migrations are numbered tuples applied
-in order in a transaction; v1 creates the core tables and v2 adds `allocation_unattributed`
-(backfilled from run history). The API opens a short-lived `Database` per request. See
+in order in a transaction; v1 creates the core tables, v2 adds `allocation_unattributed`
+(backfilled from run history), and v3 adds `allocation_history` (append-only per-run
+shares, backfilled from current shares). The API opens a short-lived `Database` per
+request. See
 [DATA_MODEL.md](DATA_MODEL.md).
 
 ## Web UI

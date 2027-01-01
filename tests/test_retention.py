@@ -197,6 +197,17 @@ def test_prune_deletes_strictly_older_rows_and_derived_records(db, make_observat
         for record, obs in db.export_allocations()
         for obs_id in record.observation_ids
     )
+    # Archived shares follow the same evidence: no archived share may reference a
+    # removed observation or a removed run.
+    surviving_runs = {run.run_id for run in db.allocation_runs()}
+    for run in db.allocation_runs():
+        archived, _total = db.query_allocation_history(run_id=run.run_id, limit=500)
+        for record in archived:
+            assert set(record.observation_ids) <= obs_ids
+            assert record.run_id in surviving_runs
+    archived_total = db.conn.execute("SELECT COUNT(*) AS c FROM allocation_history").fetchone()["c"]
+    assert archived_total > 0
+    assert dry["counts"]["allocation_history"] == result["counts"]["allocation_history"] > 0
 
     # The old-window run was removed; the other runs remain.
     run_ids = {run.run_id for run in db.allocation_runs()}
@@ -227,17 +238,56 @@ def test_prune_removes_orphan_allocations_without_observation(db, make_observati
     dry = db.prune(cutoff, dry_run=True)
     assert dry["counts"]["allocations"] == 1
     assert dry["counts"]["allocation_unattributed"] == 1
+    assert dry["counts"]["allocation_history"] >= 1
     assert dry["counts"]["observations"] == 0
     orphan_pruned = db.prune(cutoff)
     assert orphan_pruned["counts"]["allocations"] == 1
     assert all(obs is not None for _record, obs in db.export_allocations())
+    orphan_history = db.conn.execute(
+        "SELECT COUNT(*) AS c FROM allocation_history "
+        "WHERE observation_id NOT IN (SELECT observation_id FROM observations)"
+    ).fetchone()["c"]
+    assert orphan_history == 0
     # With a cutoff after everything, they are counted and removed even with no obs rows left.
     future = t0 + timedelta(days=1)
     result = db.prune(future)
     assert result["counts"]["allocations"] > 0
     assert result["counts"]["allocation_unattributed"] > 0
+    assert result["counts"]["allocation_history"] > 0
     assert db.export_allocations() == []
     assert db.export_unattributed() == []
+    assert db.conn.execute("SELECT COUNT(*) AS c FROM allocation_history").fetchone()["c"] == 0
+
+
+def test_prune_removes_history_when_only_the_run_is_old(db, make_observation, make_span, t0):
+    obs = make_observation(value=30.0, start=t0 - timedelta(seconds=30), end=t0, target=API, source="new.src")
+    span = make_span(
+        span_id="new-span",
+        trace_id="t-new",
+        resource=API,
+        start=t0 - timedelta(seconds=30),
+        end=t0,
+    )
+    db.insert_spans([span])
+    db.insert_observations([obs])
+    run_allocation(db, window_start=t0 - timedelta(seconds=30), window_end=t0)
+    run = db.allocation_runs()[0]
+    old_window_end = (t0 - timedelta(hours=2)).isoformat()
+    # Simulate a run whose own window end is old while its observation is still fresh.
+    db.conn.execute(
+        "UPDATE allocation_runs SET window_end = ? WHERE run_id = ?", (old_window_end, run.run_id)
+    )
+    db.conn.commit()
+    counts = db.prune_counts(t0 - timedelta(hours=1))
+    assert counts["allocation_runs"] == 1
+    assert counts["allocation_history"] > 0
+    assert counts["observations"] == 0
+    result = db.prune(t0 - timedelta(hours=1))
+    assert result["counts"]["allocation_runs"] == 1
+    assert result["counts"]["allocation_history"] > 0
+    assert db.get_allocation_run(run.run_id) is None
+    assert db.query_allocation_history(run_id=run.run_id, limit=100) == ([], 0)
+    assert len(db.export_observations()) == 1
 
 
 def test_prune_on_empty_database_and_vacuum(db, t0):
@@ -246,6 +296,7 @@ def test_prune_on_empty_database_and_vacuum(db, t0):
     assert set(dry["counts"]) == {
         "allocations",
         "allocation_unattributed",
+        "allocation_history",
         "observations",
         "spans",
         "allocation_runs",
@@ -262,7 +313,7 @@ def test_prune_vacuum_after_deleting_rows_keeps_database_usable(db, make_observa
     assert result["vacuumed"] is True and result["total_rows"] > 0
     # Boundary rows are kept along with the newer window.
     assert len(db.export_observations()) == 2
-    assert db.schema_version() == 2
+    assert db.schema_version() == 3
     # Writes still work after VACUUM.
     obs = make_observation(value=5.0, start=t0, end=t0 + timedelta(seconds=5), target=API)
     assert db.insert_observations([obs]) == (1, 0)

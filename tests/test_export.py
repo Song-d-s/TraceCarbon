@@ -24,6 +24,8 @@ from tracecarbon.schemas import (
     ResourceIdentity,
 )
 from tracecarbon.service import (
+    AllocationRunNotFound,
+    allocation_run_detail,
     export_allocations_csv,
     export_observations_csv,
     export_unattributed_csv,
@@ -299,6 +301,103 @@ def test_export_filters_window_service_and_source(db, make_observation, make_spa
         export_unattributed_csv(db, start=t0 + timedelta(seconds=1), end=t0)
 
 
+def test_per_run_export_and_detail_keep_replaced_runs_separate(db, make_observation, make_span, t0):
+    obs1, obs2 = _seed_two_windows(db, make_observation, make_span, t0)
+    run1, _ = run_allocation(db)
+    assert len(run1.unattributed) == 1
+    # Cover the second half of obs2 so the rerun has no unattributed energy at all.
+    late_span = make_span(
+        span_id="w2",
+        trace_id="t4",
+        service="worker",
+        resource=WORKER,
+        start=t0 + timedelta(seconds=25),
+        end=t0 + timedelta(seconds=30),
+    )
+    db.insert_spans([late_span])
+    run2, _ = run_allocation(db, policy=CPU_TIME_POLICY_ID)
+    assert run2.unattributed == []
+    assert _rows(export_unattributed_csv(db))[1] == []
+
+    # Current allocations only contain the latest run and its policy.
+    current = _rows(export_allocations_csv(db))[1]
+    assert {r["run_id"] for r in current} == {run2.run_id}
+    assert {r["policy"] for r in current} == {CPU_TIME_POLICY_ID}
+    assert {r["span_id"] for r in current} == {"a1", "w1", "a2", "w2"}
+
+    # The replaced run's own shares and unattributed slice remain exportable by run id.
+    rows1 = _rows(export_allocations_csv(db, run_id=run1.run_id))[1]
+    assert {r["run_id"] for r in rows1} == {run1.run_id}
+    assert {r["policy"] for r in rows1} == {ALLOCATION_POLICY_ID}
+    assert {r["span_id"] for r in rows1} == {"a1", "w1", "a2"}
+    a2_row = next(r for r in rows1 if r["span_id"] == "a2")
+    assert json.loads(a2_row["observation_ids"]) == [obs2.observation_id]
+    assert float(a2_row["allocated_joules"]) == pytest.approx(30.0)
+    rows2 = _rows(export_allocations_csv(db, run_id=run2.run_id))[1]
+    assert {r["run_id"] for r in rows2} == {run2.run_id}
+    assert {r["policy"] for r in rows2} == {CPU_TIME_POLICY_ID}
+    assert {r["span_id"] for r in rows2} == {"a1", "w1", "a2", "w2"}
+
+    u1 = _rows(export_unattributed_csv(db, run_id=run1.run_id))[1]
+    assert len(u1) == 1
+    assert u1[0]["run_id"] == run1.run_id
+    assert u1[0]["observation_id"] == obs2.observation_id
+    assert u1[0]["policy"] == ALLOCATION_POLICY_ID
+    assert float(u1[0]["unattributed_joules"]) == pytest.approx(30.0)
+    assert u1[0]["observation_source"] == "src.a"
+    assert _rows(export_unattributed_csv(db, run_id=run2.run_id))[1] == []
+
+    # Filters apply inside the selected run, never across runs.
+    worker = _rows(export_allocations_csv(db, run_id=run1.run_id, service="worker"))[1]
+    assert [r["span_id"] for r in worker] == ["w1"]
+    assert _rows(export_allocations_csv(db, run_id=run1.run_id, policy=CPU_TIME_POLICY_ID))[1] == []
+    assert _rows(export_allocations_csv(db, run_id=run1.run_id, source="other"))[1] == []
+    late = _rows(export_allocations_csv(db, run_id=run1.run_id, start=t0 + timedelta(seconds=15)))[1]
+    assert {r["span_id"] for r in late} == {"a2"}
+    assert _rows(export_unattributed_csv(db, run_id=run1.run_id, policy=CPU_TIME_POLICY_ID))[1] == []
+    assert _rows(export_unattributed_csv(db, run_id=run1.run_id, service="api"))[1] == u1
+    assert _rows(export_unattributed_csv(db, run_id=run1.run_id, service="worker"))[1] == []
+    assert _rows(export_unattributed_csv(db, run_id=run1.run_id, source="other"))[1] == []
+    assert (
+        len(_rows(export_unattributed_csv(db, run_id=run1.run_id, start=t0 + timedelta(seconds=15)))[1]) == 1
+    )
+    assert _rows(export_unattributed_csv(db, run_id=run1.run_id, end=t0 + timedelta(seconds=15)))[1] == []
+
+    # Run detail returns the append-only run payload plus paginated archived shares.
+    detail = allocation_run_detail(db, run1.run_id, limit=2, offset=0)
+    assert detail["run"]["run_id"] == run1.run_id
+    assert detail["run"]["policy"] == ALLOCATION_POLICY_ID
+    assert detail["total"] == 3
+    assert detail["limit"] == 2 and detail["offset"] == 0
+    assert len(detail["allocations"]) == 2
+    assert {a["run_id"] for a in detail["allocations"]} == {run1.run_id}
+    assert "policy results" in detail["note"]
+    page2 = allocation_run_detail(db, run1.run_id, limit=2, offset=2)
+    assert len(page2["allocations"]) == 1 and page2["total"] == 3
+    assert allocation_run_detail(db, run1.run_id, limit=2, offset=10)["allocations"] == []
+
+    with pytest.raises(AllocationRunNotFound):
+        allocation_run_detail(db, "alr_missing")
+    with pytest.raises(AllocationRunNotFound):
+        export_allocations_csv(db, run_id="alr_missing")
+    with pytest.raises(AllocationRunNotFound):
+        export_unattributed_csv(db, run_id="alr_missing")
+
+
+def test_per_run_export_without_archived_shares_is_header_only(db, make_observation, make_span, t0):
+    _seed_two_windows(db, make_observation, make_span, t0)
+    run, _ = run_allocation(db)
+    # Simulate a run recorded before the archive migration whose shares were overwritten.
+    db.conn.execute("DELETE FROM allocation_history WHERE run_id = ?", (run.run_id,))
+    db.conn.commit()
+    assert export_allocations_csv(db, run_id=run.run_id) == ",".join(ALLOCATION_COLUMNS) + "\n"
+    detail = allocation_run_detail(db, run.run_id)
+    assert detail["run"]["run_id"] == run.run_id
+    assert detail["allocations"] == [] and detail["total"] == 0
+    # The run payload still carries its unattributed slice.
+    assert len(_rows(export_unattributed_csv(db, run_id=run.run_id))[1]) == 1
+
+
 def test_observation_export_rejects_unknown_enum_filters(db):
     with pytest.raises(ValueError, match="unknown measurement_type"):
         export_observations_csv(db, measurement_type="bogus")
@@ -362,6 +461,45 @@ def test_export_api_returns_csv_with_headers_and_filters(seeded_client):
     )
 
 
+def test_allocation_run_detail_and_per_run_export_api(seeded_client):
+    runs = seeded_client.get("/api/v1/allocations/runs").json()["runs"]
+    assert runs
+    run_id = runs[0]["run_id"]
+    detail = seeded_client.get(f"/api/v1/allocations/runs/{run_id}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["run"]["run_id"] == run_id
+    assert body["total"] > 0
+    assert len(body["allocations"]) == min(body["total"], 50)
+    assert {a["run_id"] for a in body["allocations"]} == {run_id}
+    assert body["limit"] == 50 and body["offset"] == 0
+    assert "policy results" in body["note"]
+    paged = seeded_client.get(f"/api/v1/allocations/runs/{run_id}?limit=1&offset=1").json()
+    assert len(paged["allocations"]) == 1 and paged["total"] == body["total"]
+
+    exported = seeded_client.get(f"/api/v1/export/allocations?run_id={run_id}")
+    assert exported.status_code == 200
+    assert exported.headers["content-disposition"] == 'attachment; filename="tracecarbon-allocations.csv"'
+    _columns, rows = _rows(exported.text)
+    assert {r["run_id"] for r in rows} == {run_id}
+    unattr = seeded_client.get(f"/api/v1/export/unattributed?run_id={run_id}")
+    assert unattr.status_code == 200
+    assert _rows(unattr.text)[0] == list(UNATTRIBUTED_COLUMNS)
+    assert all(r["run_id"] == run_id for r in _rows(unattr.text)[1])
+    # Run-level export and run-level filter validation still reject unknown policies.
+    bad_policy = seeded_client.get(f"/api/v1/export/allocations?run_id={run_id}&policy=nope/v1")
+    assert bad_policy.status_code == 422
+
+    for path in (
+        "/api/v1/allocations/runs/alr_missing",
+        "/api/v1/export/allocations?run_id=alr_missing",
+        "/api/v1/export/unattributed?run_id=alr_missing",
+    ):
+        missing = seeded_client.get(path)
+        assert missing.status_code == 404, path
+        assert "alr_missing" in missing.json()["detail"]
+
+
 def test_export_api_requires_bearer_token_when_auth_enabled(tmp_path):
     from tracecarbon.demo import seed_demo
     from tracecarbon.storage import Database
@@ -388,6 +526,7 @@ def test_export_api_requires_bearer_token_when_auth_enabled(tmp_path):
             assert ok.headers["content-type"] == "text/csv; charset=utf-8"
         # Rejected before routing/filter validation, so even a malformed query is a 401.
         assert client.get("/api/v1/export/allocations?policy=nope").status_code == 401
+        assert client.get("/api/v1/allocations/runs/alr_missing").status_code == 401
         schema = client.get("/openapi.json").json()
         assert "/api/v1/export/observations" in schema["paths"]
 
@@ -452,6 +591,53 @@ def test_cli_export_writes_stdout_and_file(tmp_path, capsys):
     code, out, err = _run_cli(capsys, "export", "unattributed", "--db", db, "--out", "-")
     assert code == 0 and err == ""
     assert _rows(out)[0] == list(UNATTRIBUTED_COLUMNS)
+
+
+def test_cli_export_by_run_id(tmp_path, capsys):
+    from tracecarbon.storage import Database
+
+    db = str(tmp_path / "export-run.db")
+    code, _out, err = _run_cli(
+        capsys,
+        "demo",
+        "seed",
+        "--db",
+        db,
+        "--windows",
+        "2",
+        "--window-minutes",
+        "2",
+        "--now",
+        "2026-03-01T12:00:00Z",
+        "--seed",
+        "7",
+    )
+    assert code == 0, err
+    database = Database(db)
+    database.migrate()
+    try:
+        runs = database.allocation_runs(limit=10)
+    finally:
+        database.close()
+    assert runs
+    run_id = runs[0].run_id
+
+    code, out, err = _run_cli(capsys, "export", "allocations", "--db", db, "--run-id", run_id)
+    assert code == 0 and err == ""
+    columns, rows = _rows(out)
+    assert columns == list(ALLOCATION_COLUMNS)
+    assert rows and {r["run_id"] for r in rows} == {run_id}
+
+    code, out, err = _run_cli(capsys, "export", "unattributed", "--db", db, "--run-id", run_id)
+    assert code == 0 and err == ""
+    u_columns, u_rows = _rows(out)
+    assert u_columns == list(UNATTRIBUTED_COLUMNS)
+    assert all(r["run_id"] == run_id for r in u_rows)
+
+    for kind in ("allocations", "unattributed"):
+        code, out, err = _run_cli(capsys, "export", kind, "--db", db, "--run-id", "alr_missing")
+        assert code == 2 and out == ""
+        assert "error:" in err and "alr_missing" in err and "not found" in err
 
 
 def test_cli_export_errors_and_empty_database(tmp_path, capsys):

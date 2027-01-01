@@ -34,8 +34,10 @@ from .storage import Database
 
 __all__ = [
     "ADAPTER_PARSERS",
+    "AllocationRunNotFound",
     "allocation_by_service",
     "allocation_policies_payload",
+    "allocation_run_detail",
     "allocation_summary",
     "correlation_summary",
     "export_allocations_csv",
@@ -776,6 +778,43 @@ def allocation_by_service(
     }
 
 
+class AllocationRunNotFound(LookupError):
+    """Raised when an allocation run id is not present in the database."""
+
+
+def allocation_run_detail(
+    db: Database,
+    run_id: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Read-only detail of one archived allocation run and its per-run shares.
+
+    Shares come from ``allocation_history`` and are never combined with current shares
+    or with other runs. Runs recorded before archive migration that had already been
+    overwritten may have a run payload but no archived shares; the response then has an
+    empty ``allocations`` list and ``total`` 0.
+    """
+    run = db.get_allocation_run(run_id)
+    if run is None:
+        raise AllocationRunNotFound(f"allocation run {run_id!r} not found")
+    records, total = db.query_allocation_history(run_id=run_id, limit=limit, offset=offset)
+    return {
+        "run": run.model_dump(mode="json"),
+        "allocations": [record.model_dump(mode="json") for record in records],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "note": (
+            "Per-run allocation shares archived at run time. Shares are policy results, not "
+            "measurements, and are never summed across runs, policies or observation windows. "
+            "Runs whose per-span shares were overwritten before the archive migration may "
+            "report zero archived shares."
+        ),
+    }
+
+
 # ---------------------------------------------------------------------------
 # CSV exports (read-only)
 # ---------------------------------------------------------------------------
@@ -837,20 +876,35 @@ def export_allocations_csv(
     service: str | None = None,
     policy: str | None = None,
     source: str | None = None,
+    run_id: str | None = None,
 ) -> str:
-    """Read-only CSV of current allocation shares, ordered by observation window.
+    """Read-only CSV of allocation shares, ordered by observation window.
 
-    Only the current shares table is read (run history is never summed). Each share
-    is labelled with its policy and joined to its stored observation for source,
+    Without ``run_id`` only the current shares table is read (run history is never
+    summed). With ``run_id`` the archived shares of that one run are read instead; the
+    run must exist, and a run without archived shares yields a header-only CSV. Each
+    share is labelled with its policy and joined to its stored observation for source,
     window, method/evidence class and the reported/normalized values. ``start``/``end``
     select observations whose windows overlap the range; rows keep full windows.
     """
     start, end = _export_window(start, end)
     if policy is not None:
         get_policy(policy)  # unknown policy -> AllocationPolicyError (ValueError)
-    rows = db.export_allocations(
-        service=service or None, policy=policy or None, source=source or None, start=start, end=end
-    )
+    if run_id:
+        if db.get_allocation_run(run_id) is None:
+            raise AllocationRunNotFound(f"allocation run {run_id!r} not found")
+        rows = db.export_allocation_history(
+            run_id=run_id,
+            service=service or None,
+            policy=policy or None,
+            source=source or None,
+            start=start,
+            end=end,
+        )
+    else:
+        rows = db.export_allocations(
+            service=service or None, policy=policy or None, source=source or None, start=start, end=end
+        )
     return allocations_csv(rows)
 
 
@@ -862,14 +916,33 @@ def export_unattributed_csv(
     service: str | None = None,
     policy: str | None = None,
     source: str | None = None,
+    run_id: str | None = None,
 ) -> str:
-    """Read-only CSV of current unattributed slices per observation window and policy."""
+    """Read-only CSV of unattributed slices per observation window and policy.
+
+    Without ``run_id`` current unattributed slices are exported. With ``run_id`` the
+    unattributed slices recorded in that run's append-only payload are exported instead
+    and joined to whatever observations survive. The run must exist.
+    """
     start, end = _export_window(start, end)
     if policy is not None:
         get_policy(policy)
-    rows = db.export_unattributed(
-        service=service or None, policy=policy or None, source=source or None, start=start, end=end
-    )
+    if run_id:
+        run = db.get_allocation_run(run_id)
+        if run is None:
+            raise AllocationRunNotFound(f"allocation run {run_id!r} not found")
+        rows = db.export_run_unattributed(
+            run,
+            service=service or None,
+            policy=policy or None,
+            source=source or None,
+            start=start,
+            end=end,
+        )
+    else:
+        rows = db.export_unattributed(
+            service=service or None, policy=policy or None, source=source or None, start=start, end=end
+        )
     return unattributed_csv(rows)
 
 

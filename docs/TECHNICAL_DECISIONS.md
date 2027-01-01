@@ -361,3 +361,37 @@ Decisions are recorded at the time they were made. Status values: **Accepted**,
   shares the Kepler fetcher's SSRF boundary and optional bearer-token gate. It was exercised
   against a real Prometheus 3.17.0 server scraping a synthetic test series on 2026-12-31,
   not against a live Scaphandre exporter (this environment lacks RAPL/powercap).
+
+## ADR-021: Archive per-run allocation shares and export one run at a time
+
+* **Status:** Accepted (v0.2).
+* **Context:** `allocation_runs` kept each run's window, totals and unattributed slices,
+  but the per-span shares lived only in `allocations`, which is replaced whenever a run
+  touches an observation. After a rerun (or a switch to another policy), the earlier run
+  could no longer be inspected at share level or exported, even though its run summary
+  remained in the history. The CSV exports and `GET /api/v1/allocations/runs` were
+  therefore current-state or summary-only, and the README/status docs listed historical
+  per-run allocation exports as a known limitation.
+* **Decision:** Add SQLite migration v3 with an append-only `allocation_history` table
+  mirroring the `allocations` columns (`allocation_id` primary key, indexes on run,
+  observation, trace, span and service) and backfill it from the rows current at upgrade
+  time. `Database.replace_allocations` writes every new `AllocationRecord` to both tables
+  in one transaction (`INSERT OR IGNORE` into the archive, so retrying the same record ids
+  is idempotent; `allocate()` mints fresh ids per run). Add `Database.get_allocation_run`
+  and `Database.query_allocation_history`, `service.allocation_run_detail` (with
+  `AllocationRunNotFound`), `GET /api/v1/allocations/runs/{run_id}` (paginated, declared
+  before `/api/v1/allocations/{allocation_id}`), and an optional `run_id`/`--run-id` on
+  the `allocations` and `unattributed` CSV exports. Per-run unattributed slices come from
+  the run payload's `unattributed` list because `allocation_unattributed` holds only the
+  current state; they are joined to surviving observations like current exports. Unknown
+  run ids are `404` in the API and exit `2` in the CLI. Retention deletes
+  `allocation_history` rows when their observation or their run is old or missing. CSV
+  column sets, serialization rules and default current-state exports are unchanged.
+* **Consequences:** Each run's shares stay inspectable and exportable without ever summing
+  across runs, policies or observation windows; consumers must still name the run and
+  treat shares as policy results, not measurements. The migration cannot recover
+  per-span shares that earlier runs had already replaced before upgrade: those runs keep
+  their payloads and unattributed slices and yield a header-only allocations export and an
+  empty `allocations` list in run detail. History grows with every run until `prune`
+  removes runs/observations past the cutoff. There is no web UI for run history in this
+  increment; the existing APIs are the interface.

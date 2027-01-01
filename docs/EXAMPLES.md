@@ -347,6 +347,9 @@ curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/summary?service=storefront
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/by-service?service=storefront"
 # after reading the allocation_id from the run response:
 curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/<allocation_id>"
+# inspect one archived run and its per-run shares (run ids come from /allocations/runs):
+curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/runs/<run_id>"
+curl.exe -s "http://127.0.0.1:8420/api/v1/allocations/runs?limit=5"
 # measurement detail adds read-only coverage gaps and correlated traces:
 curl.exe -s "http://127.0.0.1:8420/api/v1/measurements/<observation_id>"
 ```
@@ -365,11 +368,17 @@ match under the correlation rules (both are computed on demand, not stored evide
 .\.venv\Scripts\tracecarbon.exe export unattributed --db data/examples.db --out unattributed.csv
 .\.venv\Scripts\tracecarbon.exe export observations --db data/examples.db `
   --source synthetic.fixture --start 2026-03-01T12:00:00Z --end 2026-03-01T12:10:00Z
+# Archived per-run exports: replace <run_id> with an id from /api/v1/allocations/runs
+# or the run_ids in /api/v1/allocations/by-service.
+.\.venv\Scripts\tracecarbon.exe export allocations --db data/examples.db --run-id <run_id>
+.\.venv\Scripts\tracecarbon.exe export unattributed --db data/examples.db --run-id <run_id>
 
 # API equivalents (text/csv attachments; optional bearer token header when auth is on)
 curl.exe -s -o observations.csv "http://127.0.0.1:8420/api/v1/export/observations"
 curl.exe -s -o allocations.csv "http://127.0.0.1:8420/api/v1/export/allocations?policy=concurrent-equal-share/v1"
 curl.exe -s -o unattributed.csv "http://127.0.0.1:8420/api/v1/export/unattributed"
+curl.exe -s -o run-allocations.csv "http://127.0.0.1:8420/api/v1/export/allocations?run_id=<run_id>"
+curl.exe -s -o run-unattributed.csv "http://127.0.0.1:8420/api/v1/export/unattributed?run_id=<run_id>"
 ```
 
 The three kinds are deliberately separate. Observations carry the reported value/unit and
@@ -377,8 +386,13 @@ provenance; allocations carry current shares with policy provenance and the obse
 they came from; unattributed rows carry energy that no span received, tied to the
 observation window. Columns are fixed (see [DATA_MODEL.md](DATA_MODEL.md)), output is UTF-8
 without BOM with LF endings, and rows are deterministically ordered. Window filters select
-overlapping observations but export their full stored bounds. Unknown policy/enum values,
-inverted windows and malformed dates exit `2` with `error:` on stderr (API `422`).
+overlapping observations but export their full stored bounds. With `--run-id` /
+`?run_id=...`, allocations come from that run's archived shares (`allocation_history`)
+and unattributed rows from that run's payload; unknown run ids exit `2` with `error:` on
+stderr (API `404`), and pre-v3 runs without archived shares yield a header-only
+allocations CSV. Without a run id, exports are current state and never mix runs or sum
+across policies. Unknown policy/enum values, inverted windows and malformed dates exit
+`2` with `error:` on stderr (API `422`).
 
 ```powershell
 # Dry-run first: identical predicates and counts, nothing deleted

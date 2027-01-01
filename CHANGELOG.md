@@ -8,6 +8,26 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Added
 
+* **Archived per-run allocation shares and per-run CSV exports (v0.2).** SQLite migration
+  v3 adds append-only `allocation_history` (same columns and full `AllocationRecord`
+  payload as `allocations`, indexed by run/observation/trace/span/service), backfilled
+  from the shares current at upgrade time. `Database.replace_allocations` now writes every
+  new record to both current `allocations` and `allocation_history` in one transaction
+  (`INSERT OR IGNORE`, idempotent for identical record ids), so reruns and policy switches
+  no longer lose an earlier run's per-span shares. New read-only access:
+  `Database.get_allocation_run`, `Database.query_allocation_history`,
+  `service.allocation_run_detail` (with `AllocationRunNotFound`) and
+  `GET /api/v1/allocations/runs/{run_id}` (paginated run payload + archived shares,
+  `404` for unknown runs, empty shares for pre-v3 runs whose shares were overwritten
+  before upgrade); `tracecarbon export allocations|unattributed --run-id` and
+  `GET /api/v1/export/{allocations,unattributed}?run_id=...` (per-run shares from
+  `allocation_history`, per-run unattributed slices from the run payload, unknown run
+  CLI exit `2` / API `404`, header-only allocations CSV when no archive exists);
+  defaults remain current-state and CSV columns/serialization are unchanged. Retention
+  (`tracecarbon prune`) now also deletes `allocation_history` rows when their observation
+  or run is old or missing. Adds 6 backend tests (341 total; 96.09 % coverage), ADR-021,
+  and updates to DATA_MODEL, ARCHITECTURE, MEASUREMENT_AND_ATTRIBUTION, EXAMPLES, SECURITY,
+  README and PROJECT_STATUS.
 * **Scaphandre live Prometheus fetch (v0.2).** New explicit one-shot fetcher available as
   `tracecarbon fetch scaphandre` and `POST /api/v1/fetch/scaphandre`, plus a **Fetch a
   Scaphandre snapshot** form on the Integrations page (Kepler/Scaphandre source switch).
@@ -268,6 +288,10 @@ All notable changes to TraceCarbon are documented here. The format follows
 
 ### Verified
 
+* Allocation-history pass, 2027-01-01: local **341 Python tests passed**, 1 warning,
+  **96.09 %** coverage; ruff check/format (`47 files already formatted`) and mypy clean;
+  wheel built (`tracecarbon-0.1.0-py3-none-any.whl`, 124,866 bytes). No web source files
+  changed and the web gates were not re-run. No live adapter or Prometheus run this pass.
 * GitHub Actions run `53108434394` (commit `b27095c`): all six jobs green (Python 3.11/3.12
   on Ubuntu and Windows, Web UI, Docker build with Trivy + Compose smoke test +
   Chromium/Firefox e2e), Dependency review skipped on push. First run including the

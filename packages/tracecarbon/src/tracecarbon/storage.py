@@ -145,7 +145,83 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX IF NOT EXISTS idx_alloc_unattr_policy ON allocation_unattributed(policy);
         """,
     ),
+    (
+        3,
+        "append-only per-run allocation share history (backfilled from current shares)",
+        """
+        CREATE TABLE IF NOT EXISTS allocation_history (
+            allocation_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            policy TEXT NOT NULL,
+            policy_version TEXT NOT NULL,
+            observation_id TEXT NOT NULL,
+            trace_id TEXT NOT NULL,
+            span_id TEXT NOT NULL,
+            service_name TEXT NOT NULL,
+            target_basis TEXT NOT NULL,
+            allocated_joules REAL NOT NULL,
+            allocated_unit TEXT NOT NULL,
+            evidence_class TEXT NOT NULL,
+            basis TEXT NOT NULL,
+            inputs TEXT NOT NULL,
+            quality TEXT NOT NULL,
+            assumptions TEXT NOT NULL,
+            limitations TEXT NOT NULL,
+            engine_version TEXT NOT NULL,
+            computed_at TEXT NOT NULL,
+            payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_alloc_hist_run ON allocation_history(run_id);
+        CREATE INDEX IF NOT EXISTS idx_alloc_hist_obs ON allocation_history(observation_id);
+        CREATE INDEX IF NOT EXISTS idx_alloc_hist_trace ON allocation_history(trace_id);
+        CREATE INDEX IF NOT EXISTS idx_alloc_hist_span ON allocation_history(span_id);
+        CREATE INDEX IF NOT EXISTS idx_alloc_hist_service ON allocation_history(service_name);
+
+        INSERT OR IGNORE INTO allocation_history(
+            allocation_id, run_id, policy, policy_version, observation_id, trace_id, span_id,
+            service_name, target_basis, allocated_joules, allocated_unit, evidence_class, basis,
+            inputs, quality, assumptions, limitations, engine_version, computed_at, payload
+        )
+        SELECT
+            allocation_id, run_id, policy, policy_version, observation_id, trace_id, span_id,
+            service_name, target_basis, allocated_joules, allocated_unit, evidence_class, basis,
+            inputs, quality, assumptions, limitations, engine_version, computed_at, payload
+        FROM allocations;
+        """,
+    ),
 ]
+
+ALLOCATION_INSERT_COLUMNS = (
+    "allocation_id, run_id, policy, policy_version, observation_id, trace_id, span_id, "
+    "service_name, target_basis, allocated_joules, allocated_unit, evidence_class, basis, "
+    "inputs, quality, assumptions, limitations, engine_version, computed_at, payload"
+)
+ALLOCATION_PLACEHOLDERS = ",".join("?" * 20)
+
+
+def _allocation_values(record: AllocationRecord) -> tuple[Any, ...]:
+    return (
+        record.allocation_id,
+        record.run_id,
+        record.policy,
+        record.policy_version,
+        record.observation_ids[0],
+        record.trace_id,
+        record.span_id,
+        record.service_name,
+        record.target_basis.value,
+        record.allocated_joules,
+        record.allocated_unit,
+        record.evidence_class.value,
+        record.basis,
+        json.dumps(record.inputs, default=str),
+        record.quality.model_dump_json(),
+        json.dumps(record.assumptions),
+        json.dumps(record.limitations),
+        record.engine_version,
+        _iso(record.computed_at),
+        record.model_dump_json(),
+    )
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -470,7 +546,8 @@ class Database:
     ) -> None:
         # Replace the current shares for every touched observation regardless of which policy
         # produced them, so one observation never carries shares from two policies that would
-        # double count in totals. Allocation runs stay append-only history.
+        # double count in totals. Allocation runs stay append-only history, and every share
+        # produced by a run is also archived in allocation_history (also append-only).
         with self.conn:
             if observation_ids:
                 placeholders = ",".join("?" * len(observation_ids))
@@ -483,36 +560,18 @@ class Database:
                     list(observation_ids),
                 )
             for r in records:
+                values = _allocation_values(r)
                 self.conn.execute(
-                    """
-                    INSERT INTO allocations(
-                        allocation_id, run_id, policy, policy_version, observation_id, trace_id, span_id,
-                        service_name, target_basis, allocated_joules, allocated_unit, evidence_class, basis,
-                        inputs, quality, assumptions, limitations, engine_version, computed_at, payload
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                    """,
-                    (
-                        r.allocation_id,
-                        r.run_id,
-                        r.policy,
-                        r.policy_version,
-                        r.observation_ids[0],
-                        r.trace_id,
-                        r.span_id,
-                        r.service_name,
-                        r.target_basis.value,
-                        r.allocated_joules,
-                        r.allocated_unit,
-                        r.evidence_class.value,
-                        r.basis,
-                        json.dumps(r.inputs, default=str),
-                        r.quality.model_dump_json(),
-                        json.dumps(r.assumptions),
-                        json.dumps(r.limitations),
-                        r.engine_version,
-                        _iso(r.computed_at),
-                        r.model_dump_json(),
-                    ),
+                    f"INSERT INTO allocations({ALLOCATION_INSERT_COLUMNS}) "
+                    f"VALUES ({ALLOCATION_PLACEHOLDERS})",
+                    values,
+                )
+                # INSERT OR IGNORE keeps the archive idempotent if the same record objects are
+                # written twice; a run always uses fresh allocation ids.
+                self.conn.execute(
+                    f"INSERT OR IGNORE INTO allocation_history({ALLOCATION_INSERT_COLUMNS}) "
+                    f"VALUES ({ALLOCATION_PLACEHOLDERS})",
+                    values,
                 )
             for u in run.unattributed:
                 self.conn.execute(
@@ -598,6 +657,36 @@ class Database:
         ).fetchall()
         return [AllocationRun.model_validate_json(r["payload"]) for r in rows]
 
+    def get_allocation_run(self, run_id: str) -> AllocationRun | None:
+        row = self.conn.execute("SELECT payload FROM allocation_runs WHERE run_id = ?", (run_id,)).fetchone()
+        return AllocationRun.model_validate_json(row["payload"]) if row else None
+
+    def query_allocation_history(
+        self,
+        *,
+        run_id: str,
+        service: str | None = None,
+        policy: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[AllocationRecord], int]:
+        clauses = ["run_id = ?"]
+        params: list[Any] = [run_id]
+        for col, val in (("service_name", service), ("policy", policy)):
+            if val:
+                clauses.append(f"{col} = ?")
+                params.append(val)
+        where = f"WHERE {' AND '.join(clauses)}"
+        total = int(
+            self.conn.execute(f"SELECT COUNT(*) AS c FROM allocation_history {where}", params).fetchone()["c"]
+        )
+        rows = self.conn.execute(
+            f"SELECT payload FROM allocation_history {where} "
+            "ORDER BY observation_id, service_name, span_id, allocation_id LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+        return [self._row_to_allocation(r) for r in rows], total
+
     def allocation_totals_by_service(self) -> dict[str, dict[str, float]]:
         rows = self.conn.execute(
             "SELECT service_name, COUNT(*) AS c, COUNT(DISTINCT span_id) AS spans, SUM(allocated_joules) AS j "
@@ -649,9 +738,11 @@ class Database:
         ).fetchall()
         return [self._row_to_obs(r) for r in rows]
 
-    def export_allocations(
+    def _export_allocation_table(
         self,
+        table: str,
         *,
+        run_id: str | None = None,
         service: str | None = None,
         policy: str | None = None,
         source: str | None = None,
@@ -660,6 +751,9 @@ class Database:
     ) -> list[tuple[AllocationRecord, MeasurementObservation | None]]:
         clauses: list[str] = []
         params: list[Any] = []
+        if run_id:
+            clauses.append("a.run_id = ?")
+            params.append(run_id)
         if service:
             clauses.append("a.service_name = ?")
             params.append(service)
@@ -678,7 +772,7 @@ class Database:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self.conn.execute(
             "SELECT a.payload AS allocation_payload, o.payload AS observation_payload "
-            "FROM allocations a LEFT JOIN observations o ON o.observation_id = a.observation_id "
+            f"FROM {table} a LEFT JOIN observations o ON o.observation_id = a.observation_id "
             f"{where} "
             "ORDER BY COALESCE(o.period_start, a.computed_at), a.observation_id, a.service_name, "
             "a.span_id, a.allocation_id",
@@ -694,6 +788,44 @@ class Database:
             )
             out.append((record, obs))
         return out
+
+    def export_allocations(
+        self,
+        *,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[tuple[AllocationRecord, MeasurementObservation | None]]:
+        return self._export_allocation_table(
+            "allocations",
+            service=service,
+            policy=policy,
+            source=source,
+            start=start,
+            end=end,
+        )
+
+    def export_allocation_history(
+        self,
+        *,
+        run_id: str,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[tuple[AllocationRecord, MeasurementObservation | None]]:
+        return self._export_allocation_table(
+            "allocation_history",
+            run_id=run_id,
+            service=service,
+            policy=policy,
+            source=source,
+            start=start,
+            end=end,
+        )
 
     def export_unattributed(
         self,
@@ -747,25 +879,81 @@ class Database:
             for row in rows
         ]
 
+    def export_run_unattributed(
+        self,
+        run: AllocationRun,
+        *,
+        service: str | None = None,
+        policy: str | None = None,
+        source: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Unattributed slices recorded in one run payload, joined to surviving observations."""
+        if policy and run.policy != policy:
+            return []
+        start_iso = _iso(start) if start is not None else None
+        end_iso = _iso(end) if end is not None else None
+        rows: list[dict[str, Any]] = []
+        for slice_ in run.unattributed:
+            if service and slice_.service_name != service:
+                continue
+            window_start = _iso(slice_.start)
+            window_end = _iso(slice_.end)
+            assert window_start is not None and window_end is not None
+            if start_iso is not None and not window_end > start_iso:
+                continue
+            if end_iso is not None and not window_start < end_iso:
+                continue
+            obs = self.get_observation(slice_.observation_id)
+            if source and (obs is None or obs.source != source):
+                continue
+            rows.append(
+                {
+                    "observation_id": slice_.observation_id,
+                    "window_start": window_start,
+                    "window_end": window_end,
+                    "service_name": slice_.service_name,
+                    "policy": run.policy,
+                    "policy_version": run.policy_version,
+                    "run_id": run.run_id,
+                    "unattributed_joules": float(slice_.joules),
+                    "observation_source": obs.source if obs else None,
+                    "observation_measurement_type": (obs.measurement_type.value if obs else None),
+                    "observation_evidence_class": (
+                        obs.evidence_class.value if obs and obs.evidence_class else None
+                    ),
+                }
+            )
+        rows.sort(key=lambda row: (row["window_start"], row["window_end"], row["observation_id"]))
+        return rows
+
     # ------------------------------------------------------------------ retention
     @staticmethod
-    def _prune_statements(cutoff: str) -> list[tuple[str, str]]:
+    def _prune_statements() -> list[tuple[str, str]]:
         """Return (table, WHERE clause) pairs in child-before-parent deletion order.
 
-        Every predicate uses the same cutoff parameter. A row exactly at the cutoff is
-        kept: only records strictly older than the cutoff are counted or deleted.
+        Every predicate uses the same named ``:cutoff`` parameter. A row exactly at the
+        cutoff is kept: only records strictly older than the cutoff are counted or deleted.
         """
         orphan_or_old_obs = (
-            "WHERE observation_id IN (SELECT observation_id FROM observations WHERE period_end < ?) "
+            "WHERE observation_id IN (SELECT observation_id FROM observations WHERE period_end < :cutoff) "
             "OR observation_id NOT IN (SELECT observation_id FROM observations)"
+        )
+        orphan_or_old_history = (
+            "WHERE observation_id IN (SELECT observation_id FROM observations WHERE period_end < :cutoff) "
+            "OR observation_id NOT IN (SELECT observation_id FROM observations) "
+            "OR run_id IN (SELECT run_id FROM allocation_runs WHERE window_end < :cutoff) "
+            "OR run_id NOT IN (SELECT run_id FROM allocation_runs)"
         )
         return [
             ("allocations", orphan_or_old_obs),
             ("allocation_unattributed", orphan_or_old_obs),
-            ("observations", "WHERE period_end < ?"),
-            ("spans", "WHERE end_time < ?"),
-            ("allocation_runs", "WHERE window_end < ?"),
-            ("sci_reports", "WHERE created_at < ?"),
+            ("allocation_history", orphan_or_old_history),
+            ("observations", "WHERE period_end < :cutoff"),
+            ("spans", "WHERE end_time < :cutoff"),
+            ("allocation_runs", "WHERE window_end < :cutoff"),
+            ("sci_reports", "WHERE created_at < :cutoff"),
         ]
 
     def prune_counts(self, cutoff: datetime) -> dict[str, int]:
@@ -773,8 +961,10 @@ class Database:
         cutoff_iso = _iso(cutoff)
         assert cutoff_iso is not None  # cutoff is never None
         counts: dict[str, int] = {}
-        for table, where in self._prune_statements(cutoff_iso):
-            row = self.conn.execute(f"SELECT COUNT(*) AS c FROM {table} {where}", [cutoff_iso]).fetchone()
+        for table, where in self._prune_statements():
+            row = self.conn.execute(
+                f"SELECT COUNT(*) AS c FROM {table} {where}", {"cutoff": cutoff_iso}
+            ).fetchone()
             counts[table] = int(row["c"])
         return counts
 
@@ -785,7 +975,9 @@ class Database:
         or creation timestamp. Current allocation shares and unattributed slices are
         removed when their observation is being removed (or when the observation row is
         already missing), so derived rows never outlive the raw evidence they describe.
-        When ``vacuum`` is true the database file is also rebuilt after the commit.
+        Archived per-run shares are also removed when their observation or their
+        allocation run is being removed (or already missing). When ``vacuum`` is true the
+        database file is also rebuilt after the commit.
         """
         cutoff_iso = _iso(cutoff)
         assert cutoff_iso is not None
@@ -800,8 +992,8 @@ class Database:
             }
         counts = {}
         with self.conn:
-            for table, where in self._prune_statements(cutoff_iso):
-                cursor = self.conn.execute(f"DELETE FROM {table} {where}", [cutoff_iso])
+            for table, where in self._prune_statements():
+                cursor = self.conn.execute(f"DELETE FROM {table} {where}", {"cutoff": cutoff_iso})
                 counts[table] = max(0, int(cursor.rowcount))
         vacuumed = False
         if vacuum:

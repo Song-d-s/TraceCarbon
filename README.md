@@ -176,28 +176,36 @@ tracecarbon allocate --db data/examples.db --policy cpu-time-weighted/v1
 tracecarbon allocations --db data/examples.db
 tracecarbon allocations --db data/examples.db --service storefront --policy concurrent-equal-share/v1
 
-# Deterministic CSV exports of the current ledger (observations, allocation shares,
-# and observation-level unattributed slices are separate kinds; stdout by default)
+# Deterministic CSV exports (observations, allocation shares, and observation-level
+# unattributed slices are separate kinds; stdout by default). Defaults to current state.
 tracecarbon export observations --db data/examples.db --out observations.csv
 tracecarbon export allocations --db data/examples.db --policy concurrent-equal-share/v1 --out allocations.csv
 tracecarbon export unattributed --db data/examples.db --out unattributed.csv
+# Optional: export one archived allocation run (run ids come from the API/breakdown)
+tracecarbon export allocations --db data/examples.db --run-id <run_id> --out run-allocations.csv
+tracecarbon export unattributed --db data/examples.db --run-id <run_id> --out run-unattributed.csv
 
 # Operator retention: delete rows strictly older than a duration (dry-run first)
 tracecarbon prune --db data/examples.db --older-than 30d --dry-run
 tracecarbon prune --db data/examples.db --older-than 30d --vacuum
 ```
 
-CSV exports are UTF-8 without BOM, LF line endings, fixed column order, read-only, and
-current-state only (the latest shares per observation, never summed across policies or
-windows). Window filters select overlapping observations but export each observation's full
-stored bounds. `allocations` and `unattributed` stay separate because unattributed energy
-belongs to an observation window, not a service. Malformed dates, inverted windows, unknown
-policies or unknown enum filters exit with code `2` and an `error:` line on stderr. The API
+CSV exports are UTF-8 without BOM, LF line endings, fixed column order, and read-only.
+By default they report current state (the latest shares per observation, never summed
+across policies or windows); `--run-id` / `?run_id=...` on `allocations` and
+`unattributed` exports one archived run instead, never mixed with other runs. A run's
+shares are archived in `allocation_history` (migration v3); pre-v3 runs whose shares were
+overwritten before upgrade export a header-only allocations CSV. Window filters select
+overlapping observations but export each observation's full stored bounds. `allocations`
+and `unattributed` stay separate because unattributed energy belongs to an observation
+window, not a service. Malformed dates, inverted windows, unknown policies, unknown enum
+filters or unknown run ids exit with code `2` and an `error:` line on stderr. The API
 equivalents are `GET /api/v1/export/observations`, `/export/allocations` and
-`/export/unattributed` (same filters, `text/csv` attachment).
+`/export/unattributed` (same filters, `text/csv` attachment); run detail is
+`GET /api/v1/allocations/runs/{run_id}`.
 
-`tracecarbon prune` removes allocation shares, unattributed slices, observations, spans,
-allocation runs and SCI reports whose window/end/creation time is strictly older than
+`tracecarbon prune` removes allocation shares, archived `allocation_history` shares,
+unattributed slices, observations, spans, allocation runs and SCI reports whose times are strictly older than
 `--older-than` (`90s`, `45m`, `12h`, `30d`, `2w`; single positive integer unit). Derived rows
 orphaned by missing observations are removed regardless of age. `--dry-run` reports the same
 per-table counts without writing; `--vacuum` rebuilds the database file after commit. It is
@@ -392,7 +400,8 @@ When the token is set:
 Versioned routes under `/api/v1/*`: `health`, `overview`, `adapters`, `services`, `traces`,
 `traces/{trace_id}`, `measurements`, `measurements/{observation_id}`,
 `correlation/summary`, `allocations`, `allocations/run`, `allocations/runs`,
-`allocations/summary`, `allocations/by-service`, `allocations/{allocation_id}`,
+`allocations/runs/{run_id}`, `allocations/summary`, `allocations/by-service`,
+`allocations/{allocation_id}`,
 `allocation-policies`, `import`,
 `fetch/kepler`, `fetch/scaphandre`,
 `sci/calculate`, `sci/reports`, `sci/reports/{report_id}`,
@@ -449,9 +458,13 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
   `/v1/*`; the bundled UI has a sidebar token control (sessionStorage per tab) for it, but
   there are no roles, expiry or audit trail. Use TLS and an authenticating reverse proxy if
   exposed.
-- CSV exports and the per-service breakdown report current stored state only; there is no
-  historical time-series export. Exports never sum across policies or observation windows,
-  and allocation shares remain policy results, not measured energy.
+- CSV exports and the per-service breakdown report current stored state by default;
+  per-run exports and `GET /api/v1/allocations/runs/{run_id}` read one archived run's
+  shares from `allocation_history` but there is still no cross-run time-series export.
+  Exports never sum across runs, policies or observation windows, and allocation shares
+  remain policy results, not measured energy. Pre-v3 runs whose per-span shares were
+  overwritten before the archive migration have no archived shares (their run payload and
+  unattributed slices remain).
 - `tracecarbon prune` is CLI-only, deletes strictly older than the cutoff in one
   transaction, removes orphaned derived rows, and cannot be undone. SQLite `DELETE` does not
   overwrite freed pages; use `--vacuum` (and handle backups/volume copies separately) when
@@ -496,7 +509,9 @@ Compose stack, and dependency review. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT
   to a service; rows in `unattributed` carry the observation target's service label only
   as a grouping hint.
 - Database migration v2 adds a current-state `allocation_unattributed` table backfilled
-  from existing run history; the append-only `allocation_runs` history is unchanged.
+  from existing run history; migration v3 adds an append-only `allocation_history` table
+  backfilled from the shares current at upgrade time. The append-only `allocation_runs`
+  history is unchanged. There is no web UI for run history yet.
 
 ## Roadmap
 
@@ -513,7 +528,8 @@ Priorities, not promises or dates. The current state and open risks are in
   optional single-token bearer authentication for `/api/*` and `/v1/*`
   (`TRACECARBON_API_TOKEN`, constant-time check, forwarded by the Compose stack);
   deterministic CSV exports of observations, allocation shares and unattributed slices
-  (CLI + API); operator retention via `tracecarbon prune --older-than` (dry-run, per-table
+  (CLI + API), including per-run exports of archived shares via `--run-id` / `?run_id=`
+  and `GET /api/v1/allocations/runs/{run_id}`; operator retention via `tracecarbon prune --older-than` (dry-run, per-table
   counts, orphan cleanup, optional `--vacuum`); web UI allocation-policy selector on trace
   detail, read-only by-service/multi-window breakdown on Services, explicit Kepler fetch
   form on Integrations, a Scaphandre Prometheus fetch form and a sidebar API token control
